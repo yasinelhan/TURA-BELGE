@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-artifact
+dist-native
+dev-dist
+public/vendor
+*.local
+.DS_Store
+public/tex/busytex
+.wrangler

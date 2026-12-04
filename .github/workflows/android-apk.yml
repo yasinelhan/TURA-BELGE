@@ -1,0 +1,51 @@
+# Tura Belge — Android uygulamasını (APK) GitHub'da derler.
+# Kullanım: GitHub'da Actions → "Android APK" → Run workflow. Bitince sayfanın altındaki
+# "tura-belge-apk" dosyasını indirip telefona/tablete kurun (Bilinmeyen kaynaklara izin verin).
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Bağımlılıklar
+        run: npm ci
+
+      - name: Web uygulamasını derle ve Android projesine kopyala
+        env:
+          # Cihazlar arası eşitleme sunucusunun adresi (depo ayarları → Secrets and variables → Actions → Variables)
+          VITE_TURA_ESITLEME: ${{ vars.TURA_ESITLEME_URL }}
+        run: npm run mobil:apk-hazirla
+
+      - name: APK derle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: APK'ya sürüm adını ver
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "tura-belge-$(node -p "require('./package.json').version").apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tura-belge-apk
+          path: tura-belge-*.apk

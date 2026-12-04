@@ -1,0 +1,51 @@
+# Tura Belge — cihazlar arası eşitleme sunucusunu (sunucu/esitleme) Cloudflare'e yükler.
+# Bir kez gereken ayarlar (ayrıntı: sunucu/esitleme/README.md):
+#   Depo → Settings → Secrets and variables → Actions → New repository secret
+#     CLOUDFLARE_API_TOKEN   Cloudflare'de "Edit Cloudflare Workers" şablonuyla oluşturulan anahtar
+#     CLOUDFLARE_ACCOUNT_ID  Cloudflare panelinde Workers & Pages sayfasının sağındaki "Account ID"
+# Kullanım: Actions → "Eşitleme sunucusu" → Run workflow (sunucu/esitleme değişince kendiliğinden de çalışır).
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Eşitleme sunucusu
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sunucu/esitleme/**'
+      - '.github/workflows/esitleme-sunucusu.yml'
+
+jobs:
+  yukle:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sunucu/esitleme
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bağımlılıklar
+        run: npm ci
+
+      - name: Cloudflare'e yükle
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN ve CLOUDFLARE_ACCOUNT_ID gizli değişkenleri tanımlı değil (sunucu/esitleme/README.md)."
+            exit 1
+          fi
+          npx wrangler deploy 2>&1 | tee cikti.txt
+          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' cikti.txt | head -1)
+          if [ -n "$URL" ]; then
+            echo "### Eşitleme sunucusu hazır" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Adres: **$URL**" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Bu adresi depo ayarlarında Variables → **TURA_ESITLEME_URL** olarak kaydet; sonraki APK ve site derlemeleri onu kullanır." >> "$GITHUB_STEP_SUMMARY"
+            echo "Deneme: $URL/ adresi {\"tura\":\"esitleme\"} yanıtını vermeli." >> "$GITHUB_STEP_SUMMARY"
+          fi

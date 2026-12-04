@@ -1,0 +1,23 @@
+# Tura Belge eşitleme sunucusu — Cloudflare Workers (ücretsiz plan yeter)
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name = "tura-esitleme"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+workers_dev = true
+# Wrangler kullanım istatistiği gönderilmez
+send_metrics = false
+
+# Her eşitleme grubu kendi küçük SQLite veritabanını taşıyan bir Durable Object'tir
+[[durable_objects.bindings]]
+name = "GRUP"
+class_name = "Grup"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Grup"]
+
+[vars]
+# Grup başına en çok depolama (MB). Ücretsiz planda hesabın toplamı 5 GB'tır.
+KOTA_MB = "2048"
+# Bu kadar gün hiç kullanılmayan grubun verisi silinir
+UNUT_GUN = "60"

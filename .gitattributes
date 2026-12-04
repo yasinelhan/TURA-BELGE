@@ -1,0 +1,16 @@
+# Satır sonları depoda ve her işletim sisteminde LF (Windows'taki CRLF uyarısını önler, gradlew Linux'ta çalışır)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# İkili dosyalar olduğu gibi kalır
+*.jar binary
+*.keystore binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.ico binary
+*.wasm binary
+*.ttf binary
+*.woff2 binary
+*.gz binary
+*.pdf binary
