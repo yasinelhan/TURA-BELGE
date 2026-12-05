@@ -51,7 +51,6 @@ export function loadCv(): Promise<any> {
   cvP.catch(() => (cvP = null));
   return cvP;
 }
-export const cvReady = () => cvP !== null;
 
 /** Fotoğrafı (EXIF yönüne göre döndürülmüş hâliyle) tuvale çizer; en uzun kenar en fazla `max` piksel */
 export async function blobToCanvas(file: Blob, max: number): Promise<HTMLCanvasElement> {
@@ -87,12 +86,6 @@ export const fullQuad = (): Quad => [
   { x: 1, y: 0 },
   { x: 1, y: 1 },
   { x: 0, y: 1 },
-];
-export const insetQuad = (): Quad => [
-  { x: 0.06, y: 0.06 },
-  { x: 0.94, y: 0.06 },
-  { x: 0.94, y: 0.94 },
-  { x: 0.06, y: 0.94 },
 ];
 
 /** Dörtgen dışbükey ve yeterince büyük mü (köşeler birbirinin üstüne geçmemiş) */

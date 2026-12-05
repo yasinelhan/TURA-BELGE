@@ -1,7 +1,7 @@
 // Tura Belge — araçlar için sayfa görüntüsü üretme (PDFium, ayrı bir işçide)
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import pdfiumWasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
-import type { PdfDocumentObject, PdfEngine, PdfTextRun } from '@embedpdf/models';
+import type { PdfAnnotationObject, PdfDocumentObject, PdfEngine, PdfTextRun } from '@embedpdf/models';
 
 type Engine = PdfEngine<Blob>;
 let enginePromise: Promise<Engine> | null = null;
@@ -43,6 +43,8 @@ export interface RenderDoc {
   text: (index: number) => Promise<string>;
   /** Yazı parçaları: konum, yazı tipi, boyut, kalın/eğik (PDF → Markdown/Word için) */
   textRuns: (index: number) => Promise<PdfTextRun[]>;
+  /** Sayfadaki notlar (kalem izleri, vurgular…) */
+  annotations: (index: number) => Promise<PdfAnnotationObject[]>;
   close: () => void;
 }
 
@@ -109,6 +111,7 @@ export async function openRenderDoc(bytes: ArrayBuffer, password?: string): Prom
       return (t ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').trim();
     },
     textRuns: async (i) => (await engine.getPageTextRuns(doc, page(i)).toPromise()).runs ?? [],
+    annotations: (i) => engine.getPageAnnotations(doc, page(i)).toPromise(),
     close: () => {
       if (closed) return;
       closed = true;

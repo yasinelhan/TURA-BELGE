@@ -1,6 +1,7 @@
 // Tura Belge — Markdown görüntüleyici ve düzenleyici: canlı önizleme, biçim çubuğu,
 // otomatik kayıt, asıl dosyaya yazma; PDF, Word, web sayfası ve düz metin olarak kaydetme
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { SplitButton } from '../components/SplitButton';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewerDoc } from '../lib/viewerConfig';
 import { ensurePermission, writeHandle } from '../lib/fileLink';
@@ -42,6 +43,10 @@ interface Props {
   onOpenStoredId: (id: string) => Promise<boolean>;
   onOpenDocAt: (t: JumpTarget) => void;
   onSaveNote: (name: string, text: string, folderId?: string) => Promise<void>;
+  /** Yanına ikinci bir belge aç */
+  onSplit?: () => void;
+  /** Yan yana görünümde: geri düğmesi bu bölmeyi kapatır */
+  inSplit?: boolean;
 }
 
 const AUTOSAVE_MS = 1200;
@@ -72,7 +77,8 @@ const saveCopy = (mdId: string, c: PdfCopy) => {
   }
 };
 
-export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenPdf, onOpenStoredId, onOpenDocAt, onSaveNote }: Props) {
+export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenPdf, onOpenStoredId, onOpenDocAt, onSaveNote, onSplit, inSplit }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const handle = doc.handle;
   const canSave = storageOk || !!handle;
   const [text, setText] = useState(() => dec.decode(doc.bytes));
@@ -170,10 +176,12 @@ export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenP
     };
   }, []);
 
+  /** Düzenleyicinin genişliği (yan yana görünümde bölmenin genişliği) */
+  const paneWidth = () => rootRef.current?.clientWidth ?? window.innerWidth;
   /** Notta bir bölüme git (önizlemede başlığa kaydır) */
   const scrollToSection = (title?: string) => {
     if (!title) return;
-    if (tab === 'duz' && !window.matchMedia('(min-width: 900px)').matches) setTab('gor');
+    if (tab === 'duz' && paneWidth() < 900) setTab('gor');
     window.setTimeout(() => {
       const hs = paperRef.current?.querySelectorAll('h1, h2, h3, h4, h5, h6') ?? [];
       const h = Array.from(hs).find((x) => x.textContent?.trim() === title.trim());
@@ -188,7 +196,7 @@ export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenP
   const jumpTo = async (t: JumpTarget) => {
     if (t.docId === doc.id) {
       scrollToSection(t.title ?? mdSectionTitle(textRef.current, t.n));
-      if (window.matchMedia('(max-width: 760px)').matches) setAiOpen(false);
+      if (paneWidth() < 760) setAiOpen(false);
       return;
     }
     if (stateRef.current === 'dirty') await persistRef.current();
@@ -452,14 +460,14 @@ export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenP
   const words = useMemo(() => (text.match(/[\p{L}\p{N}]+/gu) ?? []).length, [text]);
 
   return (
-    <div className="editor mdedit">
+    <div className="editor mdedit" ref={rootRef}>
       <style>{MD_CSS}</style>
       <header className="editbar">
-        <button className="btn btn--ghost editbar__back" onClick={back} aria-label={__('Belgelerime dön')}>
+        <button className="btn btn--ghost editbar__back" onClick={back} aria-label={inSplit ? __('Bu bölmeyi kapat') : __('Belgelerime dön')}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <path d={inSplit ? 'M6 6l12 12M18 6L6 18' : 'M15 5l-7 7 7 7'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
-          <span className="hide-sm">{__('Belgelerim')}</span>
+          {!inSplit && <span className="hide-sm">{__('Belgelerim')}</span>}
         </button>
         <span className="hide-xs" style={{ display: 'contents' }}>
           <BrandMark size={22} />
@@ -488,6 +496,7 @@ export function MdEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenP
           <i aria-hidden="true" />
           <span className="hide-sm">{statusText[state]}</span>
         </span>
+        {onSplit && <SplitButton onClick={onSplit} />}
         <button
           className={aiOpen ? 'btn btn--ghost editbar__ai editbar__ai--on' : 'btn btn--ghost editbar__ai'}
           onClick={() => {

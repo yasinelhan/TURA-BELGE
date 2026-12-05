@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Yerel eklentiler super.onCreate'ten önce kaydedilmeli
         registerPlugin(TuraDosyaPlugin.class);
+        registerPlugin(TuraKayitPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

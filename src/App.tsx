@@ -1,6 +1,6 @@
 // Tura Belge — uygulama kabuğu
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Home } from './components/Home';
 import { BrandMark } from './components/Brand';
 import {
@@ -32,14 +32,20 @@ import { isNative } from './lib/native';
 import { isZipBytes, officeType } from './office/detect';
 import { importOffice, knownCopy, OfficeError, officeKey, rememberCopy, type Imported } from './office/importOffice';
 import { getConf, onSyncChanged, setOpenDoc, startAutoSync, syncNow } from './sync/engine';
+import { SplitView } from './components/SplitView';
 
 // PDF motoru ve araçlar büyük olduğu için yalnızca gerektiğinde yüklenir.
 const Editor = lazy(() => import('./components/Editor').then((m) => ({ default: m.Editor })));
 const ToolsView = lazy(() => import('./tools/ToolsView').then((m) => ({ default: m.ToolsView })));
-const TexHome = lazy(() => import('./tex/TexHome').then((m) => ({ default: m.TexHome })));
-const TexEditor = lazy(() => import('./tex/TexEditor').then((m) => ({ default: m.TexEditor })));
+// Mobil uygulamada LaTeX yalnızca web sitesinde çalışır: düzenleyici kodu pakete hiç girmez
+const NATIVE_BUILD = import.meta.env.MODE === 'native';
+const TexOnWeb = lazy(() => import('./tex/TexOnWeb').then((m) => ({ default: m.TexOnWeb })));
+const TexHome = NATIVE_BUILD ? TexOnWeb : lazy(() => import('./tex/TexHome').then((m) => ({ default: m.TexHome })));
+const TexEditor = NATIVE_BUILD ? null : lazy(() => import('./tex/TexEditor').then((m) => ({ default: m.TexEditor })));
 const MdEditor = lazy(() => import('./md/MdEditor').then((m) => ({ default: m.MdEditor })));
 const SheetEditor = lazy(() => import('./office/SheetEditor').then((m) => ({ default: m.SheetEditor })));
+const DocPicker = lazy(() => import('./components/DocPicker').then((m) => ({ default: m.DocPicker })));
+const NotebookDialog = lazy(() => import('./components/PageDialogs').then((m) => ({ default: m.NotebookDialog })));
 const AssistantPage = lazy(() => import('./ai/AssistantPage').then((m) => ({ default: m.AssistantPage })));
 
 const isPdfBytes = (bytes: ArrayBuffer) => new TextDecoder('latin1').decode(new Uint8Array(bytes.slice(0, 1024))).includes('%PDF');
@@ -60,6 +66,14 @@ type Route =
   | { view: 'tools'; tool: string | null }
   | { view: 'tex'; project: string | null }
   | { view: 'ai'; folder: string | null };
+
+/** Paylaşım bağlantısıyla açıldıysa (#al=KOD) kodu alır ve adres çubuğundan siler (geçmişte kalmasın) */
+function takeShareCode(): string | null {
+  const m = /^#(?:.*&)?al=([0-9A-Za-z-]{16,40})/.exec(location.hash);
+  if (!m) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  return m[1];
+}
 
 // Yalnızca düz "#ad" biçimi kullanılır (Claude yapıt görünümüyle de uyumlu)
 function parseHash(): Route {
@@ -105,12 +119,24 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [storageOk, setStorageOk] = useState<boolean | null>(null);
   const [current, setCurrent] = useState<ViewerDoc | null>(null);
+  // Yan yana ikinci belge (sağda / altta) ve onu seçme penceresi
+  const [side, setSide] = useState<ViewerDoc | null>(null);
+  const [pickSide, setPickSide] = useState<false | 'liste' | 'defter'>(false);
+  // Önce paylaşım kodu alınır (adres çubuğundan silinir), sonra sayfa belirlenir
+  const [incomingShare, setIncomingShare] = useState<string | null>(takeShareCode);
   const [route, setRoute] = useState<Route>(parseHash);
   const [preset, setPreset] = useState<PdfInput | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Belgeden bir araca geçildiyse "Belgeye dön" için belgenin o anki hâli
   const [returnDoc, setReturnDoc] = useState<{ doc: ViewerDoc; bytes: ArrayBuffer } | null>(null);
+
+  const currentRef = useRef(current);
+  const sideRef = useRef(side);
+  useEffect(() => {
+    currentRef.current = current;
+    sideRef.current = side;
+  });
 
   const refresh = useCallback(async () => {
     try {
@@ -151,7 +177,11 @@ export default function App() {
       }
     });
     const offSync = onSyncChanged(() => void refresh());
-    const onHash = () => setRoute(parseHash());
+    const onHash = () => {
+      const code = takeShareCode();
+      if (code) setIncomingShare(code);
+      setRoute(parseHash());
+    };
     window.addEventListener('hashchange', onHash);
     return () => {
       window.removeEventListener('hashchange', onHash);
@@ -160,11 +190,13 @@ export default function App() {
   }, [refresh]);
 
   // Açık belgeye başka cihazdan gelen değişiklik uygulanmaz; belge kapanınca eşitlenir
-  const openId = current?.id ?? null;
+  // Açık LaTeX projesi de "açık belge" sayılır (düzenlerken başka cihazdan gelen sürüm üstüne yazılmasın)
+  const openId = current?.id ?? (route.view === 'tex' ? route.project : null);
+  const sideId = side?.id ?? null;
   useEffect(() => {
-    setOpenDoc(openId);
-    if (!openId) void getConf().then((c) => c && syncNow());
-  }, [openId]);
+    setOpenDoc([openId, sideId]);
+    if (!openId && !sideId) void getConf().then((c) => c && syncNow());
+  }, [openId, sideId]);
 
   // Belge daha hızlı açılsın: düzenleyici kodu boşta beklerken önceden yüklenir
   useEffect(() => {
@@ -208,10 +240,14 @@ export default function App() {
     kind?: DocKind;
     /** Açılınca gösterilecek bilgi */
     notice?: string;
+    /** Yan yana görünümde ikinci bölmede aç */
+    pane?: 'side';
   }
   const openBytes = useCallback(
     async (name: string, bytes: ArrayBuffer, opts: OpenOpts = {}) => {
-      const { id = newDocId(), persist = true, handle, fileModified, dirty, startPage, startMode, folderId, notice } = opts;
+      const { id = newDocId(), persist = true, handle, fileModified, dirty, startPage, startMode, folderId, notice, pane } = opts;
+      // Belge öteki bölmede zaten açıksa ikinci kez açılmaz (iki düzenleyici aynı belgeye yazmasın)
+      if (id === (pane === 'side' ? currentRef.current?.id : sideRef.current?.id)) return;
       const kind: DocKind | null = isPdfBytes(bytes) ? 'pdf' : opts.kind === 'md' && isTextBytes(bytes) ? 'md' : opts.kind === 'sheet' && isZipBytes(bytes) ? 'sheet' : null;
       if (!kind) {
         setError(__('Bu dosya açılamadı. Tura Belge PDF, Markdown, Word (.docx), Excel (.xlsx, .csv) ve PowerPoint (.pptx) dosyalarını açar.'));
@@ -240,7 +276,7 @@ export default function App() {
         void refresh();
       }
       setReturnDoc(null);
-      setCurrent((c) => ({ id, name, bytes, handle, fileModified, dirty, startPage, startMode, kind, notice, rev: (c?.id === id ? (c.rev ?? 0) : 0) + 1 }));
+      (pane === 'side' ? setSide : setCurrent)((c) => ({ id, name, bytes, handle, fileModified, dirty, startPage, startMode, kind, notice, rev: (c?.id === id ? (c.rev ?? 0) : 0) + 1 }));
     },
     [storageOk, refresh],
   );
@@ -321,7 +357,7 @@ export default function App() {
     }
   };
 
-  const onOpenStored = async (meta: DocMeta, startPage?: number) => {
+  const onOpenStored = async (meta: DocMeta, startPage?: number, pane?: 'side') => {
     setBusy(true);
     try {
       const handle = await getHandle(meta.id);
@@ -334,11 +370,11 @@ export default function App() {
           await ensurePermission(handle, 'readwrite', true);
           // Bu cihazdaki kopyada asıl dosyaya yazılmamış değişiklik varsa o açılır (çıkarken dosyaya yazılır)
           if (stored && (modified === meta.fileModified || meta.fileBehind)) {
-            await openBytes(meta.name, stored, { id: meta.id, handle, fileModified: modified, persist: false, kind: meta.kind, startPage, dirty: !!meta.fileBehind });
+            await openBytes(meta.name, stored, { id: meta.id, handle, fileModified: modified, persist: false, kind: meta.kind, startPage, dirty: !!meta.fileBehind, pane });
             return;
           }
           const file = await readHandle(handle);
-          await openBytes(meta.name, file.bytes, { id: meta.id, handle, fileModified: file.modified, kind: meta.kind, startPage });
+          await openBytes(meta.name, file.bytes, { id: meta.id, handle, fileModified: file.modified, kind: meta.kind, startPage, pane });
           return;
         } catch {
           setError(__('“{0}” asıl konumunda bulunamadı (taşınmış ya da silinmiş olabilir); bu tarayıcıdaki kopya açıldı.', [meta.linkedFile ?? meta.name]));
@@ -346,7 +382,7 @@ export default function App() {
       }
       const bytes = await loadDocBytes(meta.id);
       if (!bytes) throw new Error('missing');
-      await openBytes(meta.name, bytes, { id: meta.id, persist: false, kind: meta.kind, startPage });
+      await openBytes(meta.name, bytes, { id: meta.id, persist: false, kind: meta.kind, startPage, pane });
     } catch {
       setError(__('Belge bu tarayıcıda bulunamadı.'));
       void refresh();
@@ -396,6 +432,19 @@ export default function App() {
       officeError(fileName, err);
     }
   }
+  /** Boş bir el yazısı defteri: oluşturulur ve kalem açık olarak açılır */
+  const onNewNotebook = async (o: { name: string; size: 'a4' | 'a4-yatay' | 'a5' | 'letter'; pattern: 'duz' | 'cizgili' | 'kareli' | 'noktali'; color: string; count: number }, folderId?: string, pane?: 'side') => {
+    setBusy(true);
+    try {
+      const { newNotebook } = await import('./lib/pageEdit');
+      await openBytes(o.name, await newNotebook({ ...o, title: o.name }), { kind: 'pdf', folderId, startMode: 'kalem', pane });
+    } catch (err) {
+      console.error(err);
+      setError(__('Defter oluşturulamadı.'));
+    } finally {
+      setBusy(false);
+    }
+  };
   /** Boş bir tablo açar */
   const onNewSheet = async (folderId?: string) => {
     const { newWorkbook, saveWorkbook } = await import('./office/sheet');
@@ -422,11 +471,11 @@ export default function App() {
   };
 
   // Düzenleyicideki "Yeni sürümü aç": asıl dosyanın güncel hâlini yükler
-  const onReloadFromFile = async (doc: ViewerDoc) => {
+  const onReloadFromFile = async (doc: ViewerDoc, pane?: 'side') => {
     if (!doc.handle) return;
     try {
       const file = await readHandle(doc.handle);
-      await openBytes(doc.name, file.bytes, { id: doc.id, handle: doc.handle, fileModified: file.modified, kind: doc.kind });
+      await openBytes(doc.name, file.bytes, { id: doc.id, handle: doc.handle, fileModified: file.modified, kind: doc.kind, pane });
     } catch {
       setError(__('Asıl dosya okunamadı.'));
     }
@@ -436,6 +485,7 @@ export default function App() {
     await deleteDoc(meta.id);
     // Asistanın bu belge için tuttuğu yazı önbelleği ve sohbeti de silinir
     void import('./ai/sources').then((m) => m.forgetDocText(meta.id)).catch(() => undefined);
+    void import('./search/library').then((m) => m.forgetIndex(meta.id)).catch(() => undefined);
     void import('./ai/chats').then((m) => m.saveChat(`doc:${meta.id}`, [])).catch(() => undefined);
     void refresh();
   };
@@ -462,15 +512,6 @@ export default function App() {
     );
   }, []);
 
-  const onRename = (name: string) => setCurrent((c) => (c ? { ...c, name } : c));
-
-  // "Belgelerim" düğmesi her zaman ana ekrana döner
-  const onClose = () => {
-    setCurrent(null);
-    navigate('');
-    void refresh();
-  };
-
   // Belgedeki "Sayfalar" ve "PDF araçları" sekmeleri: belgeyi ilgili araca taşır
   const onOrganize = (doc: ViewerDoc, bytes: ArrayBuffer, tool = 'sayfalar') => {
     setPreset({ name: doc.name, bytes, docId: storageOk ? doc.id : undefined });
@@ -478,18 +519,6 @@ export default function App() {
     setReturnDoc({ doc: { ...doc, dirty: false }, bytes });
     navigate(`arac-${tool}`);
     void refresh();
-  };
-
-  // Sayfa ekle / sil: aynı belge yeni hâliyle yeniden açılır ve kaydedilir
-  const onReplace = async (doc: ViewerDoc, bytes: ArrayBuffer) => {
-    await openBytes(doc.name, bytes, {
-      id: doc.id,
-      handle: doc.handle,
-      fileModified: doc.fileModified,
-      dirty: true,
-      startPage: doc.startPage,
-      startMode: doc.startMode,
-    });
   };
 
   /** Markdown metnini yeni not olarak kitaplığa ekleyip açar */
@@ -584,70 +613,136 @@ export default function App() {
     [storageOk, docs, openBytes, refresh, navigate, preset, returnDoc, openMarkdown], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  let body;
-  if (current?.kind === 'sheet') {
-    body = (
-      <Suspense fallback={<Loading text={__('Tablo açılıyor…')} />}>
-        <SheetEditor
-          key={`${current.id}:${current.rev ?? 0}`}
-          doc={current}
-          storageOk={!!storageOk}
-          onPersist={onPersist}
-          onRename={onRename}
-          onClose={onClose}
-          onOpenPdf={async (name, bytes, folderId) => {
-            const id = newDocId();
-            await openBytes(name, bytes, { kind: 'pdf', id, folderId });
-            return storageOk ? id : undefined;
-          }}
-        />
-      </Suspense>
-    );
-  } else if (current?.kind === 'md') {
-    body = (
-      <Suspense fallback={<Loading text={__('Not açılıyor…')} />}>
-        <MdEditor
-          key={`${current.id}:${current.rev ?? 0}`}
-          doc={current}
-          storageOk={!!storageOk}
-          onPersist={onPersist}
-          onRename={onRename}
-          onClose={onClose}
-          onOpenPdf={async (name, bytes, folderId) => {
-            const id = newDocId();
-            await openBytes(name, bytes, { kind: 'pdf', id, folderId });
-            return storageOk ? id : undefined;
-          }}
-          onOpenStoredId={async (id) => {
-            const meta = await getMeta(id).catch(() => undefined);
-            if (!meta) return false;
-            await onOpenStored(meta);
-            return true;
-          }}
-          onOpenDocAt={(t) => void openDocAt(t)}
-          onSaveNote={saveNote}
-        />
-      </Suspense>
-    );
-  } else if (current) {
-    body = (
+  /** Bölmedeki belgenin düzenleyicisi. Yan yana açıkken her bölme kendi belgesini ayrı kaydeder. */
+  const renderDoc = (d: ViewerDoc, pane: 'main' | 'side') => {
+    const isSide = pane === 'side';
+    const split = !!(current && side);
+    const set = isSide ? setSide : setCurrent;
+    const rename = (name: string) => set((c) => (c ? { ...c, name } : c));
+    // Bölmeyi kapat: ikinci bölme kapanınca tek belgeye dönülür; ana bölme kapanınca ikinci belge tek başına kalır
+    const close = () => {
+      if (isSide) setSide(null);
+      else if (side) {
+        setCurrent(side);
+        setSide(null);
+      } else {
+        setCurrent(null);
+        navigate('');
+      }
+      void refresh();
+    };
+    const openPdf = async (name: string, bytes: ArrayBuffer, folderId?: string) => {
+      const id = newDocId();
+      await openBytes(name, bytes, { kind: 'pdf', id, folderId, pane: isSide ? 'side' : undefined });
+      return storageOk ? id : undefined;
+    };
+    const splitProps = {
+      onSplit: !split && storageOk ? () => setPickSide('liste') : undefined,
+      inSplit: split,
+    };
+    if (d.kind === 'sheet')
+      return (
+        <Suspense fallback={<Loading text={__('Tablo açılıyor…')} />}>
+          <SheetEditor key={`${d.id}:${d.rev ?? 0}`} doc={d} storageOk={!!storageOk} onPersist={onPersist} onRename={rename} onClose={close} onOpenPdf={openPdf} {...splitProps} />
+        </Suspense>
+      );
+    if (d.kind === 'md')
+      return (
+        <Suspense fallback={<Loading text={__('Not açılıyor…')} />}>
+          <MdEditor
+            key={`${d.id}:${d.rev ?? 0}`}
+            doc={d}
+            storageOk={!!storageOk}
+            onPersist={onPersist}
+            onRename={rename}
+            onClose={close}
+            onOpenPdf={openPdf}
+            onOpenStoredId={async (id) => {
+              const meta = await getMeta(id).catch(() => undefined);
+              if (!meta) return false;
+              await onOpenStored(meta, undefined, isSide ? 'side' : undefined);
+              return true;
+            }}
+            onOpenDocAt={(t) => void openDocAt(t)}
+            onSaveNote={saveNote}
+            {...splitProps}
+          />
+        </Suspense>
+      );
+    return (
       <Suspense fallback={<Loading text={__('Düzenleyici hazırlanıyor…')} />}>
         <Editor
-          key={`${current.id}:${current.rev ?? 0}`}
-          doc={current}
+          key={`${d.id}:${d.rev ?? 0}`}
+          doc={d}
           storageOk={!!storageOk}
           author={AUTHOR}
           onPersist={onPersist}
-          onRename={onRename}
-          onClose={onClose}
-          onOrganize={onOrganize}
-          onReplace={onReplace}
+          onRename={rename}
+          onClose={close}
+          onOrganize={(doc, bytes, tool) => {
+            // Araçlara geçerken yan yana görünüm kapanır (öteki belge kaydedilmiş hâliyle kitaplıkta kalır)
+            setSide(null);
+            if (isSide) setCurrent(null);
+            onOrganize(doc, bytes, tool);
+          }}
+          onReplace={(doc, bytes) =>
+            openBytes(doc.name, bytes, {
+              id: doc.id,
+              handle: doc.handle,
+              fileModified: doc.fileModified,
+              dirty: true,
+              startPage: doc.startPage,
+              startMode: doc.startMode,
+              pane: isSide ? 'side' : undefined,
+            })
+          }
           onOpenMarkdown={(name, text) => openMarkdown(name, text)}
-          onReloadFromFile={onReloadFromFile}
+          onReloadFromFile={(doc) => onReloadFromFile(doc, isSide ? 'side' : undefined)}
           onOpenDocAt={(t) => void openDocAt(t)}
           onSaveNote={saveNote}
+          {...splitProps}
         />
       </Suspense>
+    );
+  };
+
+  let body;
+  if (current) {
+    // Belgeler her zaman aynı kapta, kimlikleriyle çizilir: ikinci bölme kapanınca öteki düzenleyici yeniden kurulmaz
+    const panes = [current, side].filter((x): x is ViewerDoc => !!x);
+    body = (
+      <SplitView
+        panes={panes.map((d) => ({ key: d.id, node: renderDoc(d, d === side ? 'side' : 'main') }))}
+        picker={
+          pickSide === 'liste' ? (
+            <Suspense fallback={null}>
+              <DocPicker
+                docs={docs.filter((x) => x.id !== current.id)}
+                onCancel={() => setPickSide(false)}
+                onPick={(meta) => {
+                  setPickSide(false);
+                  void onOpenStored(meta, undefined, 'side');
+                }}
+                onNewNotebook={() => setPickSide('defter')}
+                onNewNote={() => {
+                  setPickSide(false);
+                  void openBytes(__('Yeni not'), new ArrayBuffer(0), { kind: 'md', dirty: false, pane: 'side' });
+                }}
+              />
+            </Suspense>
+          ) : pickSide === 'defter' ? (
+            <Suspense fallback={null}>
+              <NotebookDialog
+                onCancel={() => setPickSide(false)}
+                onSubmit={(o) => {
+                  setPickSide(false);
+                  void onNewNotebook(o, undefined, 'side');
+                }}
+              />
+            </Suspense>
+          ) : null
+        }
+      />
     );
   } else if (route.view === 'tools') {
     body = (
@@ -673,7 +768,7 @@ export default function App() {
   } else if (route.view === 'tex') {
     body = (
       <Suspense fallback={<Loading text={__('LaTeX düzenleyici hazırlanıyor…')} />}>
-        {route.project ? <TexEditor key={route.project} projectId={route.project} onNavigate={navigate} /> : <TexHome onNavigate={navigate} />}
+        {route.project && TexEditor ? <TexEditor key={route.project} projectId={route.project} onNavigate={navigate} /> : <TexHome onNavigate={navigate} />}
       </Suspense>
     );
   } else {
@@ -687,6 +782,7 @@ export default function App() {
         onAddFiles={onAddFiles}
         onNewNote={onNewNote}
         onNewSheet={(f) => void onNewSheet(f)}
+        onNewNotebook={(o, f) => void onNewNotebook(o, f)}
         onLibraryChanged={() => void refresh()}
         onPickFile={canLinkFiles() ? onPickFile : undefined}
         onDropHandle={canLinkFiles() ? onDropHandle : undefined}
@@ -699,6 +795,8 @@ export default function App() {
         onRenameFolder={onRenameFolder}
         onDeleteFolder={onDeleteFolder}
         onAssistant={(folderId) => navigate(folderId ? `asistan-${folderId}` : 'asistan')}
+        incomingShare={storageOk ? incomingShare : null}
+        onIncomingDone={() => setIncomingShare(null)}
       />
     );
   }

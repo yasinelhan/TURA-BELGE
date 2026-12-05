@@ -190,7 +190,10 @@ public class TuraDosyaPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDeleg
     }
 
     @objc func share(_ call: CAPPluginCall) {
-        guard let url = tempFile(call) else {
+        // "text" verilirse yalnızca metin (ör. paylaşım bağlantısı) paylaşılır
+        let text = call.getString("text")
+        let url = text == nil ? tempFile(call) : nil
+        if text == nil && url == nil {
             call.reject("Paylaşılamadı", "SHARE")
             return
         }
@@ -199,7 +202,8 @@ public class TuraDosyaPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDeleg
                 call.reject("Paylaşılamadı", "SHARE")
                 return
             }
-            let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            let items: [Any] = text != nil ? [text!] : [url!]
+            let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
             // iPad: açılır pencere ekranın ortasından açılsın
             sheet.popoverPresentationController?.sourceView = vc.view
             sheet.popoverPresentationController?.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)

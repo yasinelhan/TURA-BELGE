@@ -22,5 +22,7 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // 0.13.0'da silinen dosya: GitHub klasöründe eski kopyası kalırsa derlemeyi bozmasın
+  "exclude": ["src/lib/thumbs.ts"]
 }

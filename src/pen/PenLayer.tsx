@@ -29,7 +29,8 @@ import { boundsOf, copyable, getClip, moved, nextOffset, setClip, useClipCount, 
 import { useBarDrag } from './useBarDrag';
 import { markPen } from '../lib/activity';
 import { InkFilter } from './filter';
-import { penBus } from './penBus';
+import { penBus, type PenCommands } from './penBus';
+import { isActivePane } from '../lib/pane';
 import { recBus } from '../replay/recBus';
 import { closeOcr } from '../tools/lib/ocr';
 import { __, fmtNum, getLang } from '../i18n';
@@ -106,13 +107,19 @@ function PenLayerImpl({
   host,
   author,
   onToast,
+  startOpen = false,
+  docId,
 }: {
+  /** Belge kimliği: yan yana iki belge açıkken komutlar ve ders kaydı doğru belgeye gitsin */
+  docId: string;
   registry: PluginRegistry | null;
   host: HTMLElement | null;
   author: string;
   onToast: (m: string) => void;
+  /** Kalem açık başlasın (ör. yeni defter) */
+  startOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [prefs, setPrefs] = useState<PenPrefs>(loadPrefs);
   const [tool, setTool] = useState<Tool | null>(prefs.type);
   const [pop, setPop] = useState<Pop>(null);
@@ -408,7 +415,7 @@ function PenLayerImpl({
     if (!isPenType(l.tool)) return;
     const style = styleFor(l);
     const o = inkShape(pts, style);
-    const id = b.addStroke(l.hit.index, o, pts, style, st.current.prefs.per[l.tool].color, author, recBus.stamp(l.rs ?? -1));
+    const id = b.addStroke(l.hit.index, o, pts, style, st.current.prefs.per[l.tool].color, author, recBus.stamp(l.rs ?? -1, docId));
     if (id && style.kind === 'kalem') written.current.add(l.hit.index);
   };
 
@@ -734,13 +741,15 @@ function PenLayerImpl({
   const pasteRef = useRef(paste);
   pasteRef.current = paste;
   useEffect(() => {
-    penBus.copyArea = () => {
+    const cmds: PenCommands = {};
+    penBus.set(docId, cmds);
+    cmds.copyArea = () => {
       setOpen(true);
       setTool('bolge');
       setPop(null);
       onToast(__('Kopyalamak istediğin bölgenin çevresine dikdörtgen çiz'));
     };
-    penBus.paste = () => {
+    cmds.paste = () => {
       if (!getClip()) {
         onToast(__('Pano boş: önce kementle ya da “Bölge kopyala” ile bir şey kopyala'));
         return;
@@ -748,16 +757,17 @@ function PenLayerImpl({
       pasteRef.current();
     };
     return () => {
-      penBus.copyArea = undefined;
-      penBus.paste = undefined;
+      if (penBus.get(docId) === cmds) penBus.delete(docId);
     };
-  }, [onToast]);
+  }, [onToast, docId]);
 
   // Klavye: Ctrl/⌘ + C, X, V (kalem açıkken; yazı alanlarında değil)
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      // Yan yana iki belge: kısayol yalnızca son dokunulan belgede çalışır
+      if (!isActivePane(host)) return;
       const t = e.composedPath()[0] as HTMLElement | undefined;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       const k = e.key.toLowerCase();

@@ -1,6 +1,6 @@
 {
   "name": "tura-esitleme",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Tura Belge eşitleme sunucusu: cihazlar arasında şifreli ara depo (Cloudflare Workers + Durable Objects)",
   "license": "AGPL-3.0-or-later",

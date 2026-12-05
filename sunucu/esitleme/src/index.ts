@@ -14,6 +14,8 @@
 // Uç noktalar (hepsi Authorization: Bearer <jeton> ister, /durum hariç):
 //   GET    /v1/g/:grup/durum                → { var: bool }
 //   POST   /v1/g/:grup/kur                  → grubu oluşturur (jetonu sahiplenir)
+//                                            { okuma?, omur? } verilirse paylaşım grubudur: "okuma" jetonu
+//                                            yalnızca okuyabilir, grup "omur" gün sonra (1–30) kendiliğinden silinir
 //   GET    /v1/g/:grup/degisiklik?sonra=N   → { seq, ogeler: [...], devam }
 //   PUT    /v1/g/:grup/parca/:blob/:i       → şifreli parça yükler
 //   GET    /v1/g/:grup/parca/:blob/:i       → şifreli parçayı verir
@@ -21,6 +23,7 @@
 //   POST   /v1/g/:grup/cihaz                → { id, ad } cihaz kaydı / son görülme
 //   GET    /v1/g/:grup/cihaz                → cihaz listesi
 //   DELETE /v1/g/:grup                      → grubun bütün verisini siler
+// Okuma jetonuyla yalnızca /degisiklik ve parça indirme yapılabilir.
 import { DurableObject } from 'cloudflare:workers';
 
 interface Env {
@@ -51,7 +54,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url);
-    if (url.pathname === '/' || url.pathname === '/v1') return json({ tura: 'esitleme', surum: 1 });
+    if (url.pathname === '/' || url.pathname === '/v1') return json({ tura: 'esitleme', surum: 2 });
     const m = /^\/v1\/g\/([^/]+)(\/.*)?$/.exec(url.pathname);
     if (!m) return hata(404, 'yok');
     const grup = m[1];
@@ -106,8 +109,24 @@ export class Grup extends DurableObject<Env> {
     return Number(this.env.KOTA_MB ?? 2048) * 1024 * 1024;
   }
 
+  /** Paylaşım grubunun süresi dolduysa bütün veriyi siler */
+  private async dolduysaSil(): Promise<boolean> {
+    const bitis = this.sayi('bitis');
+    if (!bitis || Date.now() < bitis) return false;
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.sema();
+    return true;
+  }
+  /** Bir sonraki temizlik: en geç bir gün sonra, paylaşım grubunda süre dolunca */
+  private async alarmKur() {
+    const bitis = this.sayi('bitis');
+    await this.ctx.storage.setAlarm(bitis ? Math.min(Date.now() + GUN, bitis + 1000) : Date.now() + GUN);
+  }
+
   /** Her gün bir kez: uzun süre kullanılmayan grubu, artık kullanılmayan parçaları ve eski silme kayıtlarını temizler */
   async alarm() {
+    if (await this.dolduysaSil()) return;
     const unut = Number(this.env.UNUT_GUN ?? 60) * GUN;
     const son = this.sayi('son');
     if (son && Date.now() - son > unut) {
@@ -124,7 +143,7 @@ export class Grup extends DurableObject<Env> {
       .toArray();
     for (const s of sahipsiz) this.parcaSil(s.blob);
     this.sql.exec('DELETE FROM kayit WHERE silindi = 1 AND zaman < ?', Date.now() - unut);
-    await this.ctx.storage.setAlarm(Date.now() + GUN);
+    await this.alarmKur();
   }
 
   private parcaSil(blob: string) {
@@ -145,27 +164,38 @@ export class Grup extends DurableObject<Env> {
   private async yanit(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const yol = (/^\/v1\/g\/[^/]+(\/.*)?$/.exec(url.pathname)?.[1] ?? '/').replace(/\/$/, '') || '/';
+    if (await this.dolduysaSil()) return hata(410, 'sure-doldu');
     const ozet = this.ayar('jeton');
 
-    if (yol === '/durum' && req.method === 'GET') return json({ var: !!ozet });
+    if (yol === '/durum' && req.method === 'GET') return json({ var: !!ozet, bitis: this.sayi('bitis') || undefined });
 
     const jeton = /^Bearer\s+(\S+)$/.exec(req.headers.get('Authorization') ?? '')?.[1];
     if (!jeton || jeton.length < 20) return hata(401, 'jeton');
     const verilen = await sha256hex(jeton);
 
     if (yol === '/kur' && req.method === 'POST') {
-      if (ozet) return esit(ozet, verilen) ? json({ tamam: true, vardi: true }) : hata(403, 'jeton');
+      if (ozet) return esit(ozet, verilen) ? json({ tamam: true, vardi: true, surum: 2 }) : hata(403, 'jeton');
+      const g = ((await req.json().catch(() => null)) ?? {}) as { okuma?: string; omur?: number };
+      const omur = Number(g.omur ?? 0);
+      if (g.okuma !== undefined && (typeof g.okuma !== 'string' || g.okuma.length < 20 || g.okuma === jeton)) return hata(400, 'okuma');
+      if (omur && !(omur >= 1 && omur <= 30)) return hata(400, 'omur');
       this.ayarla('jeton', verilen);
+      if (g.okuma) this.ayarla('okuma', await sha256hex(g.okuma));
+      if (omur) this.ayarla('bitis', Date.now() + Math.round(omur * GUN));
       this.ayarla('kuruldu', Date.now());
       this.ayarla('seq', 0);
       this.ayarla('bayt', 0);
       this.ayarla('son', Date.now());
-      await this.ctx.storage.setAlarm(Date.now() + GUN);
-      return json({ tamam: true, vardi: false });
+      await this.alarmKur();
+      return json({ tamam: true, vardi: false, surum: 2, bitis: this.sayi('bitis') || undefined });
     }
     if (!ozet) return hata(404, 'grup-yok');
-    if (!esit(ozet, verilen)) return hata(403, 'jeton');
+    const okuma = this.ayar('okuma');
+    const tam = esit(ozet, verilen);
+    if (!tam && !(okuma && esit(okuma, verilen))) return hata(403, 'jeton');
     this.ayarla('son', Date.now());
+    // Paylaşım bağlantısını alan kişi yalnızca indirebilir
+    if (!tam && !(req.method === 'GET' && (yol === '/degisiklik' || yol.startsWith('/parca/')))) return hata(403, 'salt-okunur');
 
     // ---- değişiklikler
     if (yol === '/degisiklik' && req.method === 'GET') {
@@ -176,7 +206,7 @@ export class Grup extends DurableObject<Env> {
           sonra,
         )
         .toArray();
-      return json({ seq: this.sayi('seq'), ogeler, devam: ogeler.length === 500, bayt: this.sayi('bayt'), kota: this.kota() });
+      return json({ seq: this.sayi('seq'), ogeler, devam: ogeler.length === 500, bayt: this.sayi('bayt'), kota: this.kota(), bitis: this.sayi('bitis') || undefined });
     }
 
     // ---- parçalar

@@ -57,6 +57,12 @@
 
         </activity>
 
+        <!-- Ders kaydı sürerken (ekran kapalıyken de) mikrofonun kesilmemesi için ön plan hizmeti -->
+        <service
+            android:name=".KayitServisi"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -78,6 +84,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- Ders kaydı arka planda sürsün: ön plan hizmeti ve "Ders kaydı sürüyor" bildirimi -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ paket görünürlüğü: "Kamerayla çek" kamera uygulamasını bulabilsin
          (bu olmadan WebView kamerayı bulamaz ve dosya seçiciye düşer) -->

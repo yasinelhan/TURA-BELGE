@@ -65,13 +65,23 @@ async function prepareLangs(base: string, codes: string[]): Promise<boolean> {
     const key = `./${code}.traineddata`;
     if (await get(key).catch(() => undefined)) continue;
     const js = await fetch(`${base}lang/${code}.traineddata.json`).catch(() => null);
-    if (!js?.ok) throw new Error(__('Yazı tanıma dil verisi indirilemedi.'));
+    if (!js?.ok) throw new Error(__('Yazı tanıma dil verisi yüklenemedi.'));
     const bin = atob((await js.json()).gz as string);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     await set(key, out);
   }
   return true;
+}
+
+/**
+ * Mobil uygulamada pakete yalnızca iki çekirdek konur (SIMD'li ve SIMD'siz; ~3,7 MB'lık "relaxed SIMD" çekirdeği yer
+ * kaplamasın diye çıkarıldı). Tesseract.js kendisi seçerse olmayan dosyayı isteyebileceği için seçim burada yapılır.
+ */
+async function corePath(base: string): Promise<string> {
+  if (import.meta.env.MODE !== 'native') return base + 'core';
+  const simd = WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+  return `${base}core/tesseract-core-${simd ? 'simd-lstm' : 'lstm'}.wasm.js`;
 }
 
 function newSlot(lang: OcrLang): Slot {
@@ -83,7 +93,7 @@ function newSlot(lang: OcrLang): Slot {
     const gzip = await prepareLangs(base, lang.split('+'));
     const w = await createWorker(lang.split('+'), OEM.LSTM_ONLY, {
       workerPath: base + 'worker.min.js',
-      corePath: base + 'core',
+      corePath: await corePath(base),
       langPath: base + 'lang',
       gzip,
       workerBlobURL: false,
@@ -138,12 +148,18 @@ export interface OcrResult {
   layer: Uint8Array;
 }
 
-async function recognizeOn(slot: Slot, image: Blob, onProgress: OcrProgress | undefined, block: boolean): Promise<OcrResult> {
+/** Sayfa düzeni kipi: 3 = kendiliğinden (sayfa), 6 = tek metin bloğu (el yazısı seçimi), 11 = dağınık yazı (sayfadaki notlar) */
+export type OcrLayout = 'sayfa' | 'blok' | 'dagnik';
+const PSM: Record<OcrLayout, string> = { sayfa: '3', blok: '6', dagnik: '11' };
+
+async function recognizeOn(slot: Slot, image: Blob, onProgress: OcrProgress | undefined, layout: OcrLayout | boolean): Promise<OcrResult> {
+  const mode = layout === true ? 'blok' : layout === false ? 'sayfa' : layout;
+  const block = mode !== 'sayfa';
   slot.listen = onProgress ?? null;
   try {
     const w = await slot.worker;
     // El yazısı gibi tek bir metin bloğu: sayfa düzeni çözümlemesi atlanır (PSM 6)
-    if (block) await w.setParameters({ tessedit_pageseg_mode: '6' as never });
+    if (block) await w.setParameters({ tessedit_pageseg_mode: PSM[mode] as never });
     const r = await w
       .recognize(image, { pdfTitle: 'Tura Belge', pdfTextOnly: true }, { text: true, pdf: true })
       .finally(() => (block ? w.setParameters({ tessedit_pageseg_mode: '3' as never }) : undefined));
@@ -160,10 +176,10 @@ export async function ocrImage(
   image: Blob,
   lang: OcrLang,
   onProgress?: OcrProgress,
-  opts: { block?: boolean } = {},
+  opts: { block?: boolean; layout?: OcrLayout } = {},
 ): Promise<OcrResult> {
   const [slot] = getSlots(lang, 1);
-  return recognizeOn(slot, image, onProgress, !!opts.block);
+  return recognizeOn(slot, image, onProgress, opts.layout ?? !!opts.block);
 }
 
 /**
@@ -173,7 +189,7 @@ export async function ocrImage(
 export async function ocrQueue(
   lang: OcrLang,
   count: number,
-  next: (k: number) => Promise<Blob>,
+  next: (k: number) => Promise<Blob | { image: Blob; layout: OcrLayout }>,
   done: (k: number, r: OcrResult) => void,
   onProgress?: (finished: number, current: number) => void,
   signal?: AbortSignal,
@@ -189,15 +205,15 @@ export async function ocrQueue(
       while (k < count) {
         if (signal?.aborted) throw new DOMException(__('İptal edildi'), 'AbortError');
         const mine = k++;
-        const image = await next(mine);
+        const job = await next(mine);
         const r = await recognizeOn(
           slot,
-          image,
+          job instanceof Blob ? job : job.image,
           (p) => {
             partial.set(slot, p.phase === 'taniyor' ? p.progress : 0);
             report();
           },
-          false,
+          job instanceof Blob ? false : job.layout,
         );
         partial.delete(slot);
         finished++;

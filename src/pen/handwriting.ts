@@ -3,7 +3,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { PdfAnnotationObject } from '@embedpdf/models';
 import { ocrImage, type OcrLang, type OcrProgress } from '../tools/lib/ocr';
-import { bounds, type P2 } from './geometry';
+import { bounds, inkScale, type P2 } from './geometry';
 import { __ } from '../i18n';
 
 export interface HandwritingResult {
@@ -23,8 +23,8 @@ export async function recognizeStrokes(strokes: PdfAnnotationObject[], lang: Ocr
     .filter((p) => p.length > 2);
   if (!polys.length) return null;
   const box = bounds(polys.flat());
-  // Yazı yüksekliği ~30 piksel olacak şekilde büyüt (Tesseract'ın sevdiği boyut)
-  const k = Math.min(8, Math.max(2, 2600 / Math.max(box.w, box.h)));
+  // Harf boyu ~50 piksel olacak şekilde büyüt/küçült (Tesseract'ın sevdiği boyut)
+  const k = inkScale(polys, Math.max(box.w, box.h));
   const pad = 24;
   const W = Math.round(box.w * k) + pad * 2;
   const H = Math.round(box.h * k) + pad * 2;
@@ -35,6 +35,9 @@ export async function recognizeStrokes(strokes: PdfAnnotationObject[], lang: Ocr
   g.fillStyle = '#fff';
   g.fillRect(0, 0, W, H);
   g.fillStyle = '#000';
+  g.strokeStyle = '#000';
+  g.lineWidth = 2.5;
+  g.lineJoin = 'round';
   for (const p of polys) {
     g.beginPath();
     p.forEach(([x, y], i) => {
@@ -45,6 +48,8 @@ export async function recognizeStrokes(strokes: PdfAnnotationObject[], lang: Ocr
     });
     g.closePath();
     g.fill();
+    // Küçültülünce ince izler kaybolmasın
+    g.stroke();
   }
   const blob = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error(__('görüntü')))), 'image/png'));
   c.width = c.height = 0;

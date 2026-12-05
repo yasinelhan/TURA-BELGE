@@ -9,6 +9,8 @@ export type RecStamp = [id: string, startMs: number, endMs: number];
 
 interface Active {
   id: string;
+  /** Kaydın yapıldığı belge (yan yana iki belge açıkken yalnızca onun izleri damgalanır) */
+  docId?: string;
   /** Kaydın başladığı an (performance.now) */
   t0: number;
   /** Toplam duraklatma süresi */
@@ -21,8 +23,8 @@ let active: Active | null = null;
 const listeners = new Set<() => void>();
 
 export const recBus = {
-  start(id: string) {
-    active = { id, t0: performance.now(), paused: 0, pauseAt: null };
+  start(id: string, docId?: string) {
+    active = { id, docId, t0: performance.now(), paused: 0, pauseAt: null };
     listeners.forEach((f) => f());
   },
   pause() {
@@ -41,6 +43,10 @@ export const recBus = {
   get recording() {
     return !!active;
   },
+  /** Kaydın yapıldığı belge */
+  get docId() {
+    return active?.docId;
+  },
   /** Kaydın içindeki şu an (ms); kayıt yoksa -1 */
   offset(): number {
     if (!active) return -1;
@@ -48,8 +54,9 @@ export const recBus = {
     return Math.max(0, Math.round(now - active.t0 - active.paused));
   },
   /** İz için damga: başlangıcı (offset) iz başlarken alınmış olmalı */
-  stamp(start: number): RecStamp | null {
+  stamp(start: number, docId?: string): RecStamp | null {
     if (!active || start < 0) return null;
+    if (active.docId && docId && active.docId !== docId) return null;
     return [active.id, start, Math.max(start, this.offset())];
   },
   on(f: () => void) {

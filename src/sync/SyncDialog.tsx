@@ -1,7 +1,7 @@
 // Tura Belge — "Cihazları eşitle" penceresi: kod oluştur / koda bağlan, QR, cihazlar, yedekle / geri yükle
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useMemo, useRef, useState } from 'react';
-import qrcode from 'qrcode-generator';
+import { useEffect, useRef, useState } from 'react';
+import { QrCode, QrScanner } from './Qr';
 import { __, locale } from '../i18n';
 import { downloadFile } from '../lib/download';
 import { SYNC_URL } from '../config';
@@ -34,78 +34,6 @@ const ago = (t?: number) => {
   return rtf.format(-Math.round(s / 86400), 'day');
 };
 
-function QrCode({ text }: { text: string }) {
-  const svg = useMemo(() => {
-    const q = qrcode(0, 'M');
-    q.addData(text);
-    q.make();
-    return q.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
-  }, [text]);
-  return <div className="syncdlg__qr" role="img" aria-label={__('Eşitleme kodunun QR karesi')} dangerouslySetInnerHTML={{ __html: svg }} />;
-}
-
-/** Kamerayla QR okur (tarayıcının yerleşik okuyucusu, yoksa jsQR) */
-function QrScanner({ onCode, onClose }: { onCode: (code: string) => void; onClose: () => void }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    let stream: MediaStream | null = null;
-    let raf = 0;
-    let live = true;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
-        const v = video.current!;
-        v.srcObject = stream;
-        await v.play();
-        type BD = { detect(s: CanvasImageSource): Promise<{ rawValue: string }[]> };
-        const Ctor = (window as unknown as { BarcodeDetector?: { new (o: { formats: string[] }): BD; getSupportedFormats?: () => Promise<string[]> } }).BarcodeDetector;
-        const formats: string[] = (await Ctor?.getSupportedFormats?.().catch((): string[] => [])) ?? [];
-        const native = Ctor && formats.includes('qr_code') ? new Ctor({ formats: ['qr_code'] }) : null;
-        const jsQR = native ? null : (await import('jsqr')).default;
-        const c = document.createElement('canvas');
-        const g = c.getContext('2d', { willReadFrequently: true })!;
-        const tick = async () => {
-          if (!live) return;
-          let text: string | undefined;
-          if (v.readyState >= 2) {
-            if (native) text = (await native.detect(v).catch(() => []))[0]?.rawValue;
-            else if (jsQR) {
-              const w = Math.min(640, v.videoWidth);
-              const h = Math.round((v.videoHeight * w) / (v.videoWidth || 1));
-              c.width = w;
-              c.height = h;
-              g.drawImage(v, 0, 0, w, h);
-              text = jsQR(g.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: 'dontInvert' })?.data;
-            }
-          }
-          if (text && checkCode(text)) {
-            onCode(formatCode(text));
-            return;
-          }
-          raf = requestAnimationFrame(() => void tick());
-        };
-        void tick();
-      } catch {
-        setErr(__('Kamera açılamadı. Kodu elle yazabilirsin.'));
-      }
-    })();
-    return () => {
-      live = false;
-      cancelAnimationFrame(raf);
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [onCode]);
-  return (
-    <div className="syncdlg__scan">
-      {err ? <p className="alert">{err}</p> : <video ref={video} playsInline muted aria-label={__('Kamera görüntüsü')} />}
-      <p className="muted">{__('Öteki cihazda “Kodu göster”e dokunup çıkan QR karesini kameraya tut.')}</p>
-      <button className="btn btn--ghost btn--sm" onClick={onClose}>
-        {__('Vazgeç')}
-      </button>
-    </div>
-  );
-}
 
 export function SyncDialog({ onClose, onRestored }: { onClose: () => void; onRestored: () => void }) {
   const status = useSyncStatus();
@@ -229,7 +157,7 @@ export function SyncDialog({ onClose, onRestored }: { onClose: () => void; onRes
         {conf === undefined ? null : !conf ? (
           <>
             <p className="muted">
-              {__('Tablette başla, bilgisayarda devam et: aynı eşitleme kodunu giren cihazlar kitaplığı paylaşır. Belgeler cihazda şifrelenir; sunucu adlarını da içeriklerini de göremez. Hesap gerekmez.')}
+              {__('Tablette başla, bilgisayarda devam et: aynı eşitleme kodunu giren cihazlar kitaplığı paylaşır (sitede LaTeX projeleri de taşınır). Belgeler cihazda şifrelenir; sunucu adlarını da içeriklerini de göremez. Hesap gerekmez.')}
             </p>
             <label className="field">
               <span className="field__label">{__('Bu cihazın adı')}</span>
@@ -286,6 +214,8 @@ export function SyncDialog({ onClose, onRestored }: { onClose: () => void; onRes
             </div>
             {scan && (
               <QrScanner
+                accept={(t) => (checkCode(t) ? formatCode(t) : null)}
+                hint={__('Öteki cihazda “Kodu göster”e dokunup çıkan QR karesini kameraya tut.')}
                 onClose={() => setScan(false)}
                 onCode={(c) => {
                   setScan(false);
@@ -330,7 +260,7 @@ export function SyncDialog({ onClose, onRestored }: { onClose: () => void; onRes
                   </button>
                 )}
               </div>
-              {showCode && <QrCode text={conf.code} />}
+              {showCode && <QrCode text={conf.code} label={__('Eşitleme kodunun QR karesi')} />}
               <p className="muted small">{__('Öteki cihazda “Cihazları eşitle → Kodun var mı?” bölümüne bu kodu yaz ya da QR karesini okut. Kodu bilen kitaplığına erişebilir; yalnızca kendi cihazlarına gir.')}</p>
             </section>
 

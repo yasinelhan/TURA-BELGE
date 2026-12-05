@@ -36,7 +36,8 @@ import { downloadFile, safeFileName } from '../lib/download';
 import { getMeta, listFolders } from '../lib/storage';
 import type { SelectionHandlers } from '../lib/viewerExtras';
 import { SparkIcon } from '../ai/SparkIcon';
-import { useMedia } from '../lib/useMedia';
+import { useWide } from '../lib/useMedia';
+import { SplitButton } from './SplitButton';
 import { MarkupBar } from './MarkupBar';
 import { DictatePanel } from './DictatePanel';
 import { LessonPanel, lessonBus } from '../replay/LessonPanel';
@@ -65,7 +66,7 @@ const MODES = [
 ];
 const FILL = { width: '100%', height: '100%' } as const;
 /** Bu genişlikten itibaren üst çubuk ile görüntüleyicinin çubuğu tek satır */
-const MERGED = '(min-width: 700px)';
+const MERGED = 700;
 
 import { BrandMark } from './Brand';
 import { __, N_ } from '../i18n';
@@ -94,6 +95,10 @@ interface EditorProps {
   onOpenDocAt: (t: JumpTarget) => void;
   /** Asistan sohbetini Markdown notu olarak kitaplığa ekler */
   onSaveNote: (name: string, text: string, folderId?: string) => Promise<void>;
+  /** Yanına ikinci bir belge aç (yan yana görünüm) */
+  onSplit?: () => void;
+  /** Yan yana görünümde: geri düğmesi bu bölmeyi kapatır */
+  inSplit?: boolean;
 }
 
 /** Görüntüleyicinin belge yöneticisi (parola koruması) — paket türlerini dışa vermediği için yalnızca kullanılan kısım */
@@ -117,6 +122,8 @@ export function Editor({
   onOpenMarkdown,
   onOpenDocAt,
   onSaveNote,
+  onSplit,
+  inSplit,
 }: EditorProps) {
   const handle = doc.handle;
   const canSave = storageOk || !!handle;
@@ -124,7 +131,9 @@ export function Editor({
   const config = useMemo(() => buildViewerConfig(doc, author), [doc.id, doc.rev]); // eslint-disable-line react-hooks/exhaustive-deps
   const [registry, setRegistry] = useState<PluginRegistry | null>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
-  const merged = useMedia(MERGED);
+  // Tek satırlık çubuk: düzenleyicinin (yan yana görünümde bölmenin) genişliğine göre
+  const rootRef = useRef<HTMLDivElement>(null);
+  const merged = useWide(rootRef, MERGED);
   const leadRef = useRef<HTMLDivElement>(null);
   const trailRef = useRef<HTMLDivElement>(null);
   const exportApi = useRef<ExportCapability | null>(null);
@@ -394,7 +403,7 @@ export function Editor({
               pageNumber: Math.min(doc.startPage, e.totalPages),
               behavior: 'instant',
             });
-          if (doc.startMode) {
+          if (doc.startMode && doc.startMode !== 'kalem') {
             try {
               registry.getPlugin<CommandsPlugin>('commands')?.provides().execute(doc.startMode, doc.id);
             } catch {
@@ -745,7 +754,7 @@ export function Editor({
   const jumpTo = async (t: JumpTarget) => {
     if (t.docId === doc.id && t.kind === 'pdf') {
       registry?.getPlugin<ScrollPlugin>('scroll')?.provides()?.forDocument(doc.id).scrollToPage({ pageNumber: t.n, behavior: 'smooth' });
-      if (window.matchMedia('(max-width: 760px)').matches) setAiOpen(false);
+      if ((rootRef.current?.clientWidth ?? 0) < 760) setAiOpen(false);
       return;
     }
     window.clearTimeout(timer.current);
@@ -767,7 +776,7 @@ export function Editor({
 
   const handleBack = async () => {
     // Süren ders kaydı önce belgeye eklenir
-    if (lessonBus.finish) await lessonBus.finish();
+    await lessonBus.get(doc.id)?.();
     const pending = stateRef.current === 'dirty' || stateRef.current === 'saving';
     if (savingRef.current) await savingRef.current;
     // Çıkarken son hâl asıl dosyaya ve bu cihazdaki kopyaya eksiksiz yazılır
@@ -807,13 +816,13 @@ export function Editor({
         <button
           className="btn btn--ghost editbar__back"
           onClick={handleBack}
-          aria-label={__('Belgelerime dön')}
-          title={merged ? __('Belgelerime dön') : undefined}
+          aria-label={inSplit ? __('Bu bölmeyi kapat') : __('Belgelerime dön')}
+          title={merged || inSplit ? (inSplit ? __('Bu bölmeyi kapat (kaydedilir)') : __('Belgelerime dön')) : undefined}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <path d={inSplit ? 'M6 6l12 12M18 6L6 18' : 'M15 5l-7 7 7 7'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
-          {!merged && <span className="hide-sm">{__('Belgelerim')}</span>}
+          {!merged && !inSplit && <span className="hide-sm">{__('Belgelerim')}</span>}
         </button>
         {!merged && (
           <span className="hide-xs" style={{ display: 'contents' }}>
@@ -842,6 +851,7 @@ export function Editor({
           <i aria-hidden="true" />
           <span className="hide-sm">{statusText[state]}</span>
         </span>
+        {onSplit && <SplitButton onClick={onSplit} compact={merged} />}
         <button
           className={aiOpen ? 'btn btn--ghost editbar__ai editbar__ai--on' : 'btn btn--ghost editbar__ai'}
           onClick={() => {
@@ -860,7 +870,7 @@ export function Editor({
   );
 
   return (
-    <div className="editor">
+    <div className="editor" ref={rootRef}>
       {!merged && header}
 
       {handle && link === 'need' && (
@@ -877,6 +887,7 @@ export function Editor({
         <LessonPanel
           registry={registry}
           docId={doc.id}
+          docName={name}
           host={viewerRef.current}
           open={lessonOpen}
           onOpenChange={setLessonOpen}
@@ -913,7 +924,7 @@ export function Editor({
         <div className="viewer" ref={viewerRef}>
           {merged && header}
           <PDFViewer config={config} onReady={onReady} style={FILL} />
-          <PenLayer registry={registry} host={viewerRef.current} author={author} onToast={flash} />
+          <PenLayer docId={doc.id} registry={registry} host={viewerRef.current} author={author} onToast={flash} startOpen={doc.startMode === 'kalem'} />
           <MarkupBar registry={registry} />
           {note && registry && (
             <Suspense fallback={null}>

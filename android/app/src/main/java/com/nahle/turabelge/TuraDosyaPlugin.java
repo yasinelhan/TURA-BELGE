@@ -347,9 +347,21 @@ public class TuraDosyaPlugin extends Plugin {
         });
     }
 
-    /** Paylaş: dosya önbelleğe yazılıp paylaşım ekranı açılır */
+    /** Paylaş: dosya önbelleğe yazılıp paylaşım ekranı açılır; "text" verilirse yalnızca metin (ör. bağlantı) paylaşılır */
     @PluginMethod
     public void share(PluginCall call) {
+        String text = call.getString("text");
+        if (text != null) {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, text);
+            String subject = call.getString("name");
+            if (subject != null) send.putExtra(Intent.EXTRA_SUBJECT, subject);
+            Intent chooser = Intent.createChooser(send, null);
+            getActivity().runOnUiThread(() -> getActivity().startActivity(chooser));
+            call.resolve();
+            return;
+        }
         String name = call.getString("name", "Belge.pdf").replaceAll("[\\/:*?\"<>|]", " ");
         String mime = call.getString("mime", "application/pdf");
         String data = call.getString("data");

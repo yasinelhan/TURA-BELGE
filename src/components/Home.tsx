@@ -1,7 +1,7 @@
 // Tura Belge — ana ekran: Kitaplığım (en üstte) ve "+" ile PDF ekleme
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useRef, useState, type DragEvent, lazy, Suspense } from 'react';
-import type { DocMeta, Folder } from '../lib/storage';
+import { getMeta, type DocMeta, type Folder } from '../lib/storage';
 import { Library } from './Library';
 import { NahleCredit } from './Brand';
 import { TopNav } from './TopNav';
@@ -11,6 +11,9 @@ import { DOC_ACCEPT, DOC_RE } from '../lib/fileLink';
 import { OFFICE_RE } from '../office/detect';
 import { SyncButton } from '../sync/SyncButton';
 const SyncDialog = lazy(() => import('../sync/SyncDialog').then((m) => ({ default: m.SyncDialog })));
+const NotebookDialog = lazy(() => import('./PageDialogs').then((m) => ({ default: m.NotebookDialog })));
+const ShareDialog = lazy(() => import('../sync/ShareDialogs').then((m) => ({ default: m.ShareDialog })));
+const ReceiveDialog = lazy(() => import('../sync/ShareDialogs').then((m) => ({ default: m.ReceiveDialog })));
 
 interface HomeProps {
   docs: DocMeta[];
@@ -21,6 +24,8 @@ interface HomeProps {
   onNewNote: (folderId?: string) => void;
   /** Boş bir tablo açar */
   onNewSheet?: (folderId?: string) => void;
+  /** Yeni el yazısı defteri */
+  onNewNotebook?: (o: { name: string; size: 'a4' | 'a4-yatay' | 'a5' | 'letter'; pattern: 'duz' | 'cizgili' | 'kareli' | 'noktali'; color: string; count: number }, folderId?: string) => void;
   /** Eşitleme ya da geri yükleme kitaplığı değiştirdi */
   onLibraryChanged?: () => void;
   /** Birden çok PDF: hepsi kitaplığa eklenir */
@@ -28,7 +33,7 @@ interface HomeProps {
   /** Tarayıcı destekliyorsa: dosyayı bağlı aç (değişiklikler aynı dosyaya yazılır) */
   onPickFile?: (folderId?: string) => void;
   onDropHandle?: (handle: FileSystemFileHandle, folderId?: string) => void;
-  onOpenStored: (meta: DocMeta) => void;
+  onOpenStored: (meta: DocMeta, startPage?: number) => void;
   onDelete: (meta: DocMeta) => void;
   onNavigate: (hash: string) => void;
   folders: Folder[];
@@ -38,6 +43,9 @@ interface HomeProps {
   onDeleteFolder: (folder: Folder) => void;
   /** Klasörün (ya da tüm kitaplığın) asistan sayfası */
   onAssistant: (folderId?: string) => void;
+  /** Açılış bağlantısındaki paylaşım kodu (#al=…) */
+  incomingShare?: string | null;
+  onIncomingDone?: () => void;
 }
 
 const isDoc = (f: File) => /pdf$/i.test(f.type) || /\.(pdf|md|markdown)$/i.test(f.name) || /^text\/(x-)?markdown/.test(f.type) || OFFICE_RE.test(f.name);
@@ -50,6 +58,15 @@ export function Home(props: HomeProps) {
   const folderRef = useRef<string | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
+  /** Yeni defter penceresi (açık klasörün kimliğiyle) */
+  const [notebookFor, setNotebookFor] = useState<{ folderId?: string } | null>(null);
+  /** Paylaşım bağlantısı oluşturulan belge / bağlantıdan alma penceresi */
+  const [sharing, setSharing] = useState<DocMeta | null>(null);
+  const [receiving, setReceiving] = useState<{ folderId?: string } | null>(null);
+  const closeReceive = () => {
+    setReceiving(null);
+    props.onIncomingDone?.();
+  };
 
   const pick = (folderId?: string) => {
     folderRef.current = folderId;
@@ -98,6 +115,37 @@ export function Home(props: HomeProps) {
       onDrop={(e) => drop(e)}
     >
       <TopNav active="belgeler" onNavigate={props.onNavigate} right={<SyncButton onClick={() => setSyncOpen(true)} />} />
+      {notebookFor && props.onNewNotebook && (
+        <Suspense fallback={null}>
+          <NotebookDialog
+            onCancel={() => setNotebookFor(null)}
+            onSubmit={(o) => {
+              const f = notebookFor.folderId;
+              setNotebookFor(null);
+              props.onNewNotebook!(o, f);
+            }}
+          />
+        </Suspense>
+      )}
+      {sharing && (
+        <Suspense fallback={null}>
+          <ShareDialog docId={sharing.id} name={sharing.name} onClose={() => setSharing(null)} />
+        </Suspense>
+      )}
+      {(receiving || props.incomingShare) && (
+        <Suspense fallback={null}>
+          <ReceiveDialog
+            code={props.incomingShare ?? undefined}
+            folderId={receiving?.folderId}
+            onClose={closeReceive}
+            onAdded={(id) => {
+              closeReceive();
+              props.onLibraryChanged?.();
+              void getMeta(id).then((m) => m && props.onOpenStored(m));
+            }}
+          />
+        </Suspense>
+      )}
       {syncOpen && (
         <Suspense fallback={null}>
           <SyncDialog onClose={() => setSyncOpen(false)} onRestored={() => props.onLibraryChanged?.()} />
@@ -119,6 +167,7 @@ export function Home(props: HomeProps) {
           onDropFiles={drop}
           onNewNote={props.onNewNote}
           onNewSheet={props.onNewSheet}
+          onNewNotebook={props.onNewNotebook ? (folderId) => setNotebookFor({ folderId }) : undefined}
           onOpen={props.onOpenStored}
           onDelete={props.onDelete}
           onMove={props.onMove}
@@ -126,6 +175,8 @@ export function Home(props: HomeProps) {
           onRenameFolder={props.onRenameFolder}
           onDeleteFolder={props.onDeleteFolder}
           onAssistant={props.onAssistant}
+          onShare={storageOk ? setSharing : undefined}
+          onReceive={storageOk ? (folderId) => setReceiving({ folderId }) : undefined}
         />
         <input
           ref={input}

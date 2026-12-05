@@ -94,18 +94,6 @@ export async function writeHandle(handle: FileSystemFileHandle, bytes: ArrayBuff
   return handleModified(handle);
 }
 
-/** Sürükle-bırakta (Chrome/Edge) bırakılan dosyanın tutamacını alır */
-export async function handleFromDrop(items: DataTransferItemList): Promise<FileSystemFileHandle | null> {
-  for (const item of Array.from(items)) {
-    if (item.kind !== 'file') continue;
-    const get = (item as unknown as { getAsFileSystemHandle?: () => Promise<FileSystemHandle | null> }).getAsFileSystemHandle;
-    if (typeof get !== 'function') return null;
-    const h = await get.call(item);
-    if (h && h.kind === 'file' && DOC_RE.test(h.name)) return h as FileSystemFileHandle;
-  }
-  return null;
-}
-
 /** Kurulu uygulama "Birlikte aç" ile başlatıldıysa gelen dosyaları dinler */
 export function onLaunchFiles(cb: (handle: FileSystemFileHandle) => void) {
   if (isNative()) {

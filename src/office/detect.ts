@@ -7,13 +7,6 @@ export type OfficeType = 'docx' | 'xlsx' | 'pptx' | 'csv';
 /** Tura Belge'nin açabildiği Office uzantıları (eski ikili biçimler de tanınır ki açıklama gösterilsin) */
 export const OFFICE_RE = /\.(docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|ppsx|potx|csv|tsv|doc|xls|ppt|pps)$/i;
 
-export const OFFICE_MIME: Record<OfficeType, Record<string, string[]>> = {
-  docx: { 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'] },
-  xlsx: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] },
-  pptx: { 'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx', '.ppsx'] },
-  csv: { 'text/csv': ['.csv'] },
-};
-
 /** Dosya adından Office türü; eski ikili biçimler (doc/xls/ppt) için 'legacy' */
 export function officeType(name: string): OfficeType | 'legacy' | null {
   const ext = /\.([a-z]+)$/i.exec(name)?.[1]?.toLowerCase();

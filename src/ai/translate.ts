@@ -42,8 +42,6 @@ export async function detectLang(text: string): Promise<string> {
 /** Türkçe metin İngilizceye, diğer diller Türkçeye çevrilir */
 export const targetFor = (source: string): 'tr' | 'en' => (source === 'tr' ? 'en' : 'tr');
 
-export const hasDeviceTranslator = () => typeof self !== 'undefined' && 'Translator' in self;
-
 /**
  * Tarayıcının cihaz içi çevirmeni; yoksa, bu dil çifti desteklenmiyorsa ya da zamanında yanıt vermezse null.
  * Dil paketi henüz indirilmemişse ve bir model bağlıysa uzun beklenmez, modele geçilir.

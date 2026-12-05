@@ -13,12 +13,20 @@ export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [
     react(),
-    // LaTeX motoru (~120 MB) mobil pakete varsayılan olarak konmaz (istenirse TURA_TEX_MOBIL=1);
-    // Claude yapıtındaki canlı demoya hiç konmaz (64 MB sınırı)
-    ((mode === 'native' && !process.env.TURA_TEX_MOBIL) || mode === 'artifact') && {
+    // LaTeX motoru (~120 MB) Claude yapıtındaki canlı demoya konmaz (64 MB sınırı)
+    mode === 'artifact' && {
       name: 'tura-tex-motoru-disla',
       closeBundle() {
-        rmSync(`${mode === 'native' ? 'dist-native' : 'dist-artifact'}/tex/busytex`, { recursive: true, force: true });
+        rmSync('dist-artifact/tex/busytex', { recursive: true, force: true });
+      },
+    },
+    // Mobil pakette gereksiz dosyalar: LaTeX (web sitesinde çalışır; düzenleyici kodu da pakete girmez, bkz. App.tsx)
+    // ve "relaxed SIMD" yazı tanıma çekirdeği (~3,7 MB; uygulama SIMD'li ya da SIMD'siz çekirdeği seçer, bkz. ocr.ts)
+    mode === 'native' && {
+      name: 'tura-mobil-sadelestir',
+      closeBundle() {
+        rmSync('dist-native/tex', { recursive: true, force: true });
+        rmSync('dist-native/vendor/tesseract/core/tesseract-core-relaxedsimd-lstm.wasm.js', { force: true });
       },
     },
     // Claude yapıtı .gz dosyası sunmuyor: yazı tanıma dil verileri base64 .json olarak konur
@@ -36,8 +44,9 @@ export default defineConfig(({ mode }) => ({
     mode !== 'native' &&
     VitePWA({
       registerType: 'autoUpdate',
+      // Simgeler zaten aşağıdaki globPatterns ile önbelleğe alınıyor (iki kez listelenmesin)
+      includeManifestIcons: false,
       injectRegister: 'script-defer',
-      includeAssets: ['icons/*.png', 'brand/*.png'],
       manifest: {
         id: './',
         name: 'Tura Belge',

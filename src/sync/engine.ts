@@ -1,5 +1,5 @@
 // Tura Belge — cihazlar arası eşitleme
-// Kitaplıktaki belgeler ve klasörler, aynı eşitleme kodunu kullanan cihazlar arasında taşınır.
+// Kitaplıktaki belgeler, klasörler ve (sitede) LaTeX projeleri, aynı eşitleme kodunu kullanan cihazlar arasında taşınır.
 // Belgeler cihazda şifrelenip ara depoya bırakılır; öteki cihazlar istedikleri zaman alır.
 //
 // Döngü: önce çek (başkalarının değişiklikleri uygulanır), sonra gönder (bu cihazın değişiklikleri).
@@ -7,9 +7,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { createStore, get, set, del } from 'idb-keyval';
 import { deleteDoc, deleteFolder, getMeta, listDocs, listFolders, loadDocBytes, newDocId, saveDoc, saveFolder, type DocMeta } from '../lib/storage';
-import { SYNC_URL } from '../config';
+import { isNative } from '../lib/native';
 import { __ } from '../i18n';
-import { deriveKeys, digest, newCode, normalizeCode, open, openJson, randomHex, seal, sealJson, formatCode, type Keys } from './kod';
+import { deriveKeys, digest, newCode, normalizeCode, openJson, randomHex, sealJson, formatCode, toB64, fromB64 } from './kod';
+import { call, download, PART, serverUrl, SyncError, upload, type Api } from './api';
+import { SYNC_URL } from '../config';
+export { serverUrl } from './api';
+import { deleteProject, getProject, listProjects, newId as newTexId, saveProject, type TexProject } from '../tex/store';
 
 // ------------------------------------------------------------------ durum
 export interface SyncConf {
@@ -86,86 +90,14 @@ const changed = () => {
 };
 
 /** Belge açıkken başka cihazdan gelen değişiklik uygulanmaz (düzenleyici kendi kopyasıyla çalışır) */
-let openDocId: string | null = null;
-export function setOpenDoc(id: string | null) {
-  openDocId = id;
+let openDocIds = new Set<string>();
+/** Açık belgeler (yan yana iki belge açık olabilir) */
+export function setOpenDoc(ids: string | null | (string | null)[]) {
+  openDocIds = new Set((Array.isArray(ids) ? ids : [ids]).filter((x): x is string => !!x));
 }
 
 export async function getConf(): Promise<SyncConf | null> {
   return (await load()).conf;
-}
-export const serverUrl = (conf?: SyncConf | null) => (conf?.url || localStorage.getItem('tura-belge:esitleme-sunucu') || SYNC_URL || '').replace(/\/+$/, '');
-
-// ------------------------------------------------------------------ sunucu
-class SyncError extends Error {
-  code: string;
-  status: number;
-  constructor(code: string, status: number) {
-    super(code);
-    this.code = code;
-    this.status = status;
-  }
-}
-interface Api {
-  base: string;
-  keys: Keys;
-}
-async function call<T>(api: Api, path: string, init: RequestInit = {}, auth = true): Promise<T> {
-  let res: Response;
-  try {
-    res = await fetch(`${api.base}/v1/g/${api.keys.group}${path}`, {
-      ...init,
-      headers: { ...(auth ? { Authorization: `Bearer ${api.keys.token}` } : {}), ...(init.body && !(init.body instanceof Uint8Array) ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) },
-      cache: 'no-store',
-    });
-  } catch {
-    throw new SyncError('ag', 0);
-  }
-  if (!res.ok) {
-    const j = (await res.json().catch(() => ({}))) as { hata?: string; seq?: number };
-    const e = new SyncError(j.hata ?? `http-${res.status}`, res.status);
-    throw e;
-  }
-  if (res.status === 204) return undefined as T;
-  const ct = res.headers.get('Content-Type') ?? '';
-  return (ct.includes('json') ? res.json() : res.arrayBuffer()) as Promise<T>;
-}
-
-const PART = 1_500_000;
-
-async function upload(api: Api, bytes: ArrayBuffer, onPart?: () => void): Promise<{ blob: string; parts: number }> {
-  const blob = randomHex(16);
-  const u = new Uint8Array(bytes);
-  const parts = Math.max(1, Math.ceil(u.length / PART));
-  for (let i = 0; i < parts; i++) {
-    const body = await seal(api.keys.key, u.subarray(i * PART, (i + 1) * PART), `${blob}:${i}`);
-    await retry(() => call(api, `/parca/${blob}/${i}`, { method: 'PUT', body, headers: { 'Content-Type': 'application/octet-stream' } }));
-    onPart?.();
-  }
-  return { blob, parts };
-}
-async function download(api: Api, blob: string, parts: number, size: number, onPart?: () => void): Promise<ArrayBuffer> {
-  const out = new Uint8Array(size);
-  let at = 0;
-  for (let i = 0; i < parts; i++) {
-    const raw = await retry(() => call<ArrayBuffer>(api, `/parca/${blob}/${i}`));
-    const plain = await open(api.keys.key, new Uint8Array(raw), `${blob}:${i}`);
-    out.set(plain, at);
-    at += plain.length;
-    onPart?.();
-  }
-  return out.buffer.slice(0, at);
-}
-async function retry<T>(fn: () => Promise<T>, n = 3): Promise<T> {
-  for (let k = 0; ; k++) {
-    try {
-      return await fn();
-    } catch (e) {
-      const st = (e as SyncError).status ?? 0;
-      if (k >= n - 1 || (st >= 400 && st < 500)) throw e;
-      await new Promise((r) => setTimeout(r, 800 * (k + 1)));
-    }
-  }
 }
 
 // ------------------------------------------------------------------ üst bilgiler
@@ -188,6 +120,39 @@ interface FolderInfo {
   name: string;
   createdAt: number;
 }
+/** LaTeX projesi (dosyaları şifreli içerikte) */
+interface TexInfo {
+  t: 't';
+  id: string;
+  name: string;
+  updatedAt: number;
+  size: number;
+  hash: string;
+  from: string;
+}
+type TexJson = Omit<TexProject, 'files'> & { files: Record<string, string | { b64: string }> };
+const enc8 = new TextEncoder();
+/** Projeyi gönderilecek baytlara çevirir (ikili dosyalar base64) */
+function texBytes(p: TexProject): ArrayBuffer {
+  const j: TexJson = { ...p, files: Object.fromEntries(Object.entries(p.files).map(([k, v]) => [k, typeof v === 'string' ? v : { b64: toB64(v) }])) };
+  return enc8.encode(JSON.stringify(j)).buffer as ArrayBuffer;
+}
+function texFrom(bytes: ArrayBuffer): TexProject {
+  const j = JSON.parse(new TextDecoder().decode(bytes)) as TexJson;
+  return { ...j, files: Object.fromEntries(Object.entries(j.files).map(([k, v]) => [k, typeof v === 'string' ? v : fromB64(v.b64)])) };
+}
+// Proje başına son özet (her eşitlemede tüm projeleri yeniden özetlememek için)
+const texHashCache = new Map<string, { at: number; name: string; hash: string; bytes: ArrayBuffer }>();
+async function texHash(p: TexProject) {
+  const c = texHashCache.get(p.id);
+  if (c && c.at === p.updatedAt && c.name === p.name) return c;
+  const bytes = texBytes(p);
+  const v = { at: p.updatedAt, name: p.name, hash: await digest(bytes), bytes };
+  texHashCache.set(p.id, v);
+  return v;
+}
+const texSig = (hash: string, name: string) => `t|${hash}|${name}`;
+
 const docSig = (hash: string, m: { name: string; kind?: string; folderId?: string; cover?: number }) => `${hash}|${m.name}|${m.kind ?? 'pdf'}|${m.folderId ?? ''}|${m.cover ?? ''}`;
 const folderSig = (f: { name: string }) => `f|${f.name}`;
 
@@ -280,7 +245,7 @@ async function pull(api: Api, state: State): Promise<number> {
     const res = await call<{ seq: number; ogeler: Item[]; devam: boolean }>(api, `/degisiklik?sonra=${conf.lastSeq}`);
     for (const it of res.ogeler) {
       // Açık belgeye gelen değişiklik: belge kapanınca alınır (kayıt numarası ilerletilmez)
-      if (openDocId && it.anahtar === `d:${openDocId}`) {
+      if (openDocIds.has(it.anahtar.slice(2)) && (it.anahtar.startsWith('d:') || it.anahtar.startsWith('t:'))) {
         await saveState(state);
         return n;
       }
@@ -324,6 +289,8 @@ async function applyItem(api: Api, state: State, it: Item): Promise<boolean> {
     return true;
   }
 
+  // LaTeX uygulamada yok (siteye yönlendirir); projeler tablete indirilmez
+  if (type === 't') return isNative() ? false : applyTex(api, state, it, id);
   if (type !== 'd') return false;
   const local = await getMeta(id);
   let localSig: string | null = null;
@@ -338,6 +305,7 @@ async function applyItem(api: Api, state: State, it: Item): Promise<boolean> {
     if (local && !localChanged) {
       await deleteDoc(id);
       void import('../ai/sources').then((m) => m.forgetDocText(id)).catch(() => undefined);
+      void import('../search/library').then((m) => m.forgetIndex(id)).catch(() => undefined);
       delete state.recs[key];
       return true;
     }
@@ -380,6 +348,41 @@ async function applyItem(api: Api, state: State, it: Item): Promise<boolean> {
   await saveDoc(meta, bytes);
   if (!sameContent) void import('../ai/sources').then((m) => m.forgetDocText(id)).catch(() => undefined);
   state.recs[key] = { sig, seq: it.seq, hash: info.hash, blob: it.blob, parts: it.parca ?? 0, at: meta.updatedAt, size: meta.size };
+  return true;
+}
+
+/** Başka cihazdan gelen LaTeX projesi */
+async function applyTex(api: Api, state: State, it: Item, id: string): Promise<boolean> {
+  const key = it.anahtar;
+  const rec = state.recs[key];
+  const local = await getProject(id);
+  const localSig = local ? texSig((await texHash(local)).hash, local.name) : null;
+  const localChanged = !!local && (!rec || localSig !== rec.sig);
+  if (it.silindi) {
+    if (local && !localChanged) {
+      await deleteProject(id);
+      delete state.recs[key];
+      return true;
+    }
+    if (local) state.recs[key] = { sig: '', seq: it.seq };
+    else delete state.recs[key];
+    return false;
+  }
+  const info = await openJson<TexInfo>(api.keys.key, it.ust!, `ust:${key}`);
+  const sig = texSig(info.hash, info.name);
+  if (local && localSig === sig) {
+    state.recs[key] = { sig, seq: it.seq, hash: info.hash, blob: it.blob, parts: it.parca ?? 0 };
+    return false;
+  }
+  if (!it.blob || !it.parca) return false;
+  const bytes = await download(api, it.blob, it.parca, it.boyut ?? info.size);
+  if ((await digest(bytes)) !== info.hash) throw new SyncError('ozet', 0);
+  const remote = texFrom(bytes);
+  if (localChanged) {
+    // İki cihazda da değişti: bu cihazdaki kalır, ötekinin sürümü kopya olarak eklenir
+    await saveProject({ ...remote, id: newTexId('tex'), name: __('{0} ({1} cihazından)', [remote.name, info.from || __('öteki')]) });
+  } else await saveProject(remote);
+  state.recs[key] = { sig, seq: it.seq, hash: info.hash, blob: it.blob, parts: it.parca ?? 0 };
   return true;
 }
 
@@ -479,12 +482,33 @@ async function push(api: Api, state: State): Promise<{ sent: number; conflict: b
     }
   }
 
+  // LaTeX projeleri (sitede yazılanlar; uygulamada da saklanır ki cihazlar arası taşınsın)
+  const projects = isNative() ? [] : await listProjects().catch(() => [] as TexProject[]);
+  for (const p of projects) {
+    const key = `t:${p.id}`;
+    const rec = state.recs[key];
+    const { hash, bytes } = await texHash(p);
+    const sig = texSig(hash, p.name);
+    if (rec?.sig === sig) continue;
+    let blob = rec?.hash === hash ? rec.blob : null;
+    let parts = rec?.hash === hash ? (rec.parts ?? 0) : 0;
+    if (!blob) ({ blob, parts } = await upload(api, bytes));
+    const info: TexInfo = { t: 't', id: p.id, name: p.name, updatedAt: p.updatedAt, size: bytes.byteLength, hash, from: conf.deviceName };
+    const seq = await commit(key, { ust: await sealJson(api.keys.key, info, `ust:${key}`), blob, parca: parts, boyut: bytes.byteLength }, rec);
+    if (seq) {
+      state.recs[key] = { sig, seq, hash, blob, parts };
+      sent++;
+      await saveState(state);
+    }
+  }
+
   // Bu cihazda silinenler
   const docIds = new Set(docs.map((d) => d.id));
   const folderIds = new Set(folders.map((f) => f.id));
+  const texIds = new Set(projects.map((p) => p.id));
   for (const [key, rec] of Object.entries(state.recs)) {
     const id = key.slice(2);
-    const gone = key.startsWith('d:') ? !docIds.has(id) : key.startsWith('f:') ? !folderIds.has(id) : false;
+    const gone = key.startsWith('d:') ? !docIds.has(id) : key.startsWith('f:') ? !folderIds.has(id) : key.startsWith('t:') ? !texIds.has(id) : false;
     if (!gone) continue;
     if (rec.sig === '') {
       // sunucuda zaten silinmiş
@@ -549,6 +573,7 @@ export async function leaveGroup(dropLocal: boolean): Promise<void> {
     for (const key of Object.keys(state.recs)) {
       if (key.startsWith('d:')) await deleteDoc(key.slice(2)).catch(() => undefined);
       if (key.startsWith('f:')) await deleteFolder(key.slice(2)).catch(() => undefined);
+      if (key.startsWith('t:')) await deleteProject(key.slice(2)).catch(() => undefined);
     }
     changed();
   }
@@ -620,7 +645,6 @@ export function syncErrorText(err: unknown): string {
 }
 
 // ------------------------------------------------------------------ kendiliğinden eşitleme
-let timer: number | undefined;
 let started = false;
 /** Uygulama açılınca bir kez çağrılır: açılışta, internet gelince, uygulama öne gelince ve iki dakikada bir eşitler */
 export function startAutoSync() {
@@ -628,16 +652,13 @@ export function startAutoSync() {
   started = true;
   const kick = (pushOnly = false) =>
     void getConf().then((c) => {
-      if (c) void syncNow({ pushOnly: pushOnly || !!openDocId });
+      if (c) void syncNow({ pushOnly: pushOnly || openDocIds.size > 0 });
     });
   window.addEventListener('online', () => kick());
   document.addEventListener('visibilitychange', () => kick(document.visibilityState === 'hidden'));
-  timer = window.setInterval(() => document.visibilityState === 'visible' && kick(), 120_000);
+  window.setInterval(() => document.visibilityState === 'visible' && kick(), 120_000);
   void getConf().then((c) => {
     if (c) setStatus({ phase: 'idle', lastSync: c.lastSync });
     kick();
   });
-}
-export function stopAutoSync() {
-  window.clearInterval(timer);
 }

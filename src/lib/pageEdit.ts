@@ -86,6 +86,18 @@ export async function insertBlankPages(bytes: ArrayBuffer, o: BlankPageOptions, 
 }
 
 /** Verilen sayfaları (0'dan başlayan) siler; en az bir sayfa kalmalı. */
+/** Yeni, boş bir el yazısı defteri (PDF): istenen kâğıt, desen ve renkte */
+export async function newNotebook(o: { size: Exclude<PageSize, 'ayni'>; pattern: PagePattern; color: string; count: number; title: string }): Promise<ArrayBuffer> {
+  const { PDFDocument } = await import('pdf-lib');
+  const empty = await PDFDocument.create();
+  empty.setTitle(o.title);
+  empty.setCreator('Tura Belge');
+  // pdf-lib boş belgeye kendiliğinden bir sayfa ekler; istenmez
+  const raw = await empty.save({ addDefaultPage: false });
+  const base = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+  return insertBlankPages(base, { at: 0, count: o.count, size: o.size, like: 0, color: o.color, pattern: o.pattern }, o.title);
+}
+
 export async function deletePages(bytes: ArrayBuffer, indices: number[], name?: string): Promise<ArrayBuffer> {
   const doc = await loadPdf(bytes, name);
   const total = doc.getPageCount();

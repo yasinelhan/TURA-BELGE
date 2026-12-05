@@ -83,12 +83,21 @@ Uygulamada **Cihazları eşitle** penceresine sunucu adresi olarak `http://127.0
 | Yöntem | Yol | İş |
 |---|---|---|
 | GET | `/v1/g/:grup/durum` | Grup var mı |
-| POST | `/v1/g/:grup/kur` | Grubu kurar (jetonu sahiplenir) ya da jetonu doğrular |
+| POST | `/v1/g/:grup/kur` | Grubu kurar (jetonu sahiplenir) ya da jetonu doğrular. `{ okuma, omur }` verilirse paylaşım grubu: okuma jetonu yalnızca indirebilir, grup `omur` gün (1–30) sonra silinir |
 | GET | `/v1/g/:grup/degisiklik?sonra=N` | N'den sonraki değişiklikler (sıra numarasıyla) |
 | PUT / GET | `/v1/g/:grup/parca/:blob/:i` | Şifreli parça yükle / al |
 | POST | `/v1/g/:grup/kaydet` | Yeni sürüm ya da silme. Araya başka cihazın değişikliği girdiyse 409 döner |
 | POST / GET | `/v1/g/:grup/cihaz` | Cihaz kaydı (adlar şifreli) / cihaz listesi |
 | DELETE | `/v1/g/:grup/cihaz/:id` | Cihazı listeden çıkarır |
 | DELETE | `/v1/g/:grup` | Grubun bütün verisini siler (kod yenilenirken) |
+
+## Paylaşım bağlantıları (sürüm 2)
+
+“Bağlantıyla paylaş” her paylaşım için ayrı, tek belgelik bir grup kurar. Bağlantıdaki kod (`#al=…`) yalnızca alıcının
+tarayıcısında kalır; grup kimliği, **okuma jetonu** ve şifreleme anahtarı koddan türetilir. Gönderen ayrıca rastgele bir
+**yazma jetonu** tutar: belgeyi yükleyen ve bağlantıyı kaldırabilen yalnızca odur. Okuma jetonuyla yalnızca
+`/degisiklik` ve parça indirme yapılabilir (diğer her şey 403 `salt-okunur`). Süre dolunca grup ilk istekte ya da
+zamanlayıcıyla silinir (410 `sure-doldu`). Uygulama `/kur` cevabındaki `surum: 2`'ye bakar; eski sunucuda paylaşım
+yerine “sunucu güncel değil” der. Sunucu kodu değiştiği için GitHub'a yükleyince iş akışı sunucuyu yeniden kurar.
 
 Lisans: AGPL-3.0-or-later. Sunucuyu kendin barındırıyorsan kaynak kodunu kullanıcılarına açman gerekir.

@@ -336,3 +336,21 @@ export function eraseFrom(center: P3[], a: P2, b: P2, r: number, half: number): 
   const len = (s: P3[]) => s.reduce((acc, p, i) => (i ? acc + Math.hypot(p[0] - s[i - 1][0], p[1] - s[i - 1][1]) : 0), 0);
   return parts.filter((s) => s.length >= 2 && len(s) > Math.max(0.4, half * 0.6));
 }
+
+/**
+ * Yazı tanıma için büyütme katsayısı: tek bir harf ~50 piksel olsun.
+ * Tesseract çok büyük (yüzlerce piksel) ya da çok küçük yazıda harfleri karıştırıyor.
+ * strokes: kalem izlerinin noktaları; span: çizilecek alanın en büyük kenarı (pt)
+ */
+export function inkScale(strokes: P2[][], span: number): number {
+  const sizes = strokes
+    .map((pts) => {
+      const b = bounds(pts);
+      return Math.max(b.w, b.h);
+    })
+    .filter((v) => v > 0.5)
+    .sort((x, y) => x - y);
+  const med = sizes.length ? sizes[sizes.length >> 1] : 20;
+  // Tuval en çok ~4000 piksel
+  return Math.max(0.5, Math.min(8, 50 / med, 4000 / Math.max(1, span)));
+}

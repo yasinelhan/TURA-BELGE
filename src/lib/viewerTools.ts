@@ -134,7 +134,7 @@ export function setupDocumentUi(registry: PluginRegistry, actions: () => DocActi
     label: __('Bölge kopyala (resim olarak)'),
     icon: 'turaCopyArea',
     categories: ['tura'],
-    action: () => penBus.copyArea?.(),
+    action: ({ documentId }) => penBus.get(documentId)?.copyArea?.(),
   });
   commands.registerCommand({
     id: 'tura:dictate',
@@ -155,7 +155,7 @@ export function setupDocumentUi(registry: PluginRegistry, actions: () => DocActi
     label: __('Yapıştır'),
     icon: 'turaPaste',
     categories: ['tura'],
-    action: () => penBus.paste?.(),
+    action: ({ documentId }) => penBus.get(documentId)?.paste?.(),
   });
 
   commands.registerCommand({

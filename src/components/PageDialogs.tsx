@@ -179,6 +179,94 @@ export function AddPageDialog({
   );
 }
 
+/** "Yeni defter": boş el yazısı defteri oluşturma penceresi */
+export function NotebookDialog({
+  onCancel,
+  onSubmit,
+}: {
+  onCancel: () => void;
+  onSubmit: (o: { name: string; size: Exclude<PageSize, 'ayni'>; pattern: PagePattern; color: string; count: number }) => void;
+}) {
+  const [name, setName] = useState('');
+  const [size, setSize] = useState<Exclude<PageSize, 'ayni'>>(() => (localStorage.getItem('tura-belge:defter-boyut') as Exclude<PageSize, 'ayni'>) || 'a4');
+  const [pattern, setPattern] = useState<PagePattern>(() => (localStorage.getItem('tura-belge:defter-desen') as PagePattern) || 'cizgili');
+  const [color, setColor] = useState(() => localStorage.getItem('tura-belge:defter-renk') || '#FFFFFF');
+  const [count, setCount] = useState(10);
+  const submit = () => {
+    try {
+      localStorage.setItem('tura-belge:defter-boyut', size);
+      localStorage.setItem('tura-belge:defter-desen', pattern);
+      localStorage.setItem('tura-belge:defter-renk', color);
+    } catch {
+      /* depolama kapalı olabilir */
+    }
+    onSubmit({ name: name.trim() || __('Defter'), size, pattern, color, count });
+  };
+  return (
+    <div className="dialog-veil" role="presentation" onClick={onCancel}>
+      <div className="dialog pgdlg" role="dialog" aria-modal="true" aria-labelledby="nb-title" onClick={(e) => e.stopPropagation()}>
+        <h2 id="nb-title">{__('Yeni defter')}</h2>
+        <p className="muted small">{__('Kalemle yazmak için boş bir defter. Sayfa bitince “Sayfa ekle” ile yenisini eklersin.')}</p>
+        <div className="pgdlg__body">
+          <Field label={__('Defterin adı')}>
+            <input className="input" value={name} maxLength={60} placeholder={__('ör. Fizik 2 ders defteri')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+          </Field>
+          <Field label={__('Desen')} group>
+            <div className="pgdlg__patterns" role="radiogroup" aria-label={__('Desen')}>
+              {PATTERNS.map((p) => (
+                <button key={p.v} role="radio" aria-checked={pattern === p.v} className={pattern === p.v ? 'pgdlg__pattern pgdlg__pattern--on' : 'pgdlg__pattern'} onClick={() => setPattern(p.v)}>
+                  <PatternPreview pattern={p.v} color={color} />
+                  <span>{__(p.t)}</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+          <Field label={__('Kâğıt')} group>
+            <Seg
+              label={__('Kâğıt')}
+              value={size}
+              onChange={setSize}
+              options={[
+                { v: 'a4', t: 'A4' },
+                { v: 'a4-yatay', t: __('A4 yatay') },
+                { v: 'a5', t: 'A5' },
+              ]}
+            />
+          </Field>
+          <Field label={__('Sayfa rengi')} group>
+            <div className="swatches" role="radiogroup" aria-label={__('Sayfa rengi')}>
+              {PAGE_COLORS.map((p) => (
+                <button key={p.c} role="radio" aria-checked={color.toUpperCase() === p.c} aria-label={__(p.t)} title={__(p.t)} className="swatch" style={{ background: p.c }} onClick={() => setColor(p.c)} />
+              ))}
+            </div>
+          </Field>
+          <Field label={__('Kaç sayfa')} group>
+            <Seg
+              label={__('Kaç sayfa')}
+              value={String(count)}
+              onChange={(v) => setCount(Number(v))}
+              options={[
+                { v: '5', t: '5' },
+                { v: '10', t: '10' },
+                { v: '20', t: '20' },
+                { v: '40', t: '40' },
+              ]}
+            />
+          </Field>
+        </div>
+        <div className="dialog__actions">
+          <button className="btn btn--ghost" onClick={onCancel}>
+            {__('Vazgeç')}
+          </button>
+          <button className="btn btn--primary" onClick={submit}>
+            {__('Defteri oluştur')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DeletePageDialog({
   current,
   total,

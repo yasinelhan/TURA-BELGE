@@ -5,7 +5,6 @@ import type { CSSProperties } from 'react';
 /** Deri tonları: yumuşak, birbirinden ayırt edilebilir */
 /** Sırayla verilir: art arda eklenen belgeler birbirine benzemez */
 const LEATHER = ['#5f9a98', '#9a5a57', '#7c8b9b', '#3d3e41', '#a37a52', '#4c5f86', '#7a4f6e', '#6f7d55', '#7d3b45', '#5b6770', '#b08d3c', '#3f6b5a'];
-export const COVER_COUNT = LEATHER.length;
 
 function hash(s: string) {
   let h = 2166136261;

@@ -1,5 +1,6 @@
 // Tura Belge — ders kaydı: kaydederken kalemle yaz, dinlerken yazılar kayıtla birlikte belirsin
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { backgroundRecording } from '../lib/native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PluginRegistry } from '@embedpdf/react-pdf-viewer';
 import { __ } from '../i18n';
@@ -7,7 +8,8 @@ import { recBus } from './recBus';
 import { addLesson, listLessons, readLesson, removeLesson, ReplayView, type Lesson } from './lesson';
 
 /** Belgeden çıkarken süren kayıt kaydedilsin diye düzenleyici buradan çağırır */
-export const lessonBus: { finish?: () => Promise<void> } = {};
+/** Belge kapanırken süren kaydı bitirmek için (belge kimliğiyle; yan yana iki belge açık olabilir) */
+export const lessonBus = new Map<string, () => Promise<void>>();
 
 const fmt = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -28,6 +30,8 @@ interface Props {
   /** Belgeye kayıt eklendi/silindi: kaydedilmeli */
   onChanged: () => Promise<void>;
   onToast: (m: string) => void;
+  /** Arka plan kaydı bildiriminde gösterilir */
+  docName?: string;
 }
 
 type Rec = {
@@ -37,7 +41,7 @@ type Rec = {
   paused: boolean;
 };
 
-export function LessonPanel({ registry, docId, host, open, onOpenChange, onChanged, onToast }: Props) {
+export function LessonPanel({ registry, docId, docName, host, open, onOpenChange, onChanged, onToast }: Props) {
   const [lessons, setLessons] = useState<Lesson[] | null>(null);
   const [rec, setRec] = useState<Rec | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -72,12 +76,19 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
     }
   };
   const start = async () => {
+    // Aynı anda tek kayıt: yan yana açık öteki belgede kayıt sürüyorsa önce o bitirilmeli
+    if (recBus.recording) {
+      onToast(__('Öteki belgede ders kaydı sürüyor; önce onu bitir.'));
+      return;
+    }
     const { startRecording } = await import('../notes/recorder');
     try {
       const r = await startRecording({ bitrate: 32000 });
       const id = crypto.randomUUID().slice(0, 8);
-      recBus.start(id);
+      recBus.start(id, docId);
       setRec({ id, at: Date.now(), r, paused: false });
+      // Android: ekran kapanınca / başka uygulamaya geçince kayıt kesilmesin
+      void backgroundRecording(true, docName);
       setElapsed(0);
       onOpenChange(false);
       void lockScreen();
@@ -120,6 +131,7 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
     setRec(null);
     const dur = recBus.offset();
     recBus.stop();
+    void backgroundRecording(false);
     void wake.current?.release().catch(() => undefined);
     wake.current = null;
     setBusy(true);
@@ -137,17 +149,18 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
     }
   }, [registry, docId, onChanged, onToast, refresh]);
   useEffect(() => {
-    lessonBus.finish = finish;
+    lessonBus.set(docId, finish);
     return () => {
-      if (lessonBus.finish === finish) lessonBus.finish = undefined;
+      if (lessonBus.get(docId) === finish) lessonBus.delete(docId);
     };
-  }, [finish]);
+  }, [finish, docId]);
   // Düzenleyici kapanırsa kayıt boşa gitmesin
   useEffect(
     () => () => {
       if (recRef.current) {
         recRef.current.r.cancel();
         recBus.stop();
+        void backgroundRecording(false);
       }
     },
     [],

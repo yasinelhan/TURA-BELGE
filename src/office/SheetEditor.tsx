@@ -2,6 +2,7 @@
 // formül çubuğu, temel formüllerin hesaplanması, satır/sütun ekleme-silme, geri alma, yapıştırma;
 // Excel, CSV ve PDF olarak kaydetme; "Not al · İmzala" için PDF kopyası.
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { SplitButton } from '../components/SplitButton';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CellValue, Workbook, Worksheet } from 'exceljs';
 import type { ViewerDoc } from '../lib/viewerConfig';
@@ -21,6 +22,10 @@ interface Props {
   onClose: () => void;
   /** Tablodan üretilen PDF'i PDF düzenleyicide açar */
   onOpenPdf: (name: string, bytes: ArrayBuffer, folderId?: string) => Promise<string | undefined>;
+  /** Yanına ikinci bir belge aç */
+  onSplit?: () => void;
+  /** Yan yana görünümde: geri düğmesi bu bölmeyi kapatır */
+  inSplit?: boolean;
 }
 
 /** Satır yüksekliği: dokunmatik ekranda parmakla seçilebilsin diye daha yüksek */
@@ -47,7 +52,7 @@ const colPx = (ws: Worksheet, c: number) => {
 const argb = (v?: string) => (v && /^[0-9a-f]{8}$/i.test(v) ? `#${v.slice(2)}` : v && /^[0-9a-f]{6}$/i.test(v) ? `#${v}` : undefined);
 const clone = (v: CellValue): CellValue => (v == null ? null : (structuredClone(v) as CellValue));
 
-export function SheetEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenPdf }: Props) {
+export function SheetEditor({ doc, storageOk, onPersist, onRename, onClose, onOpenPdf, onSplit, inSplit }: Props) {
   const [wb, setWb] = useState<Workbook | null>(null);
   const [fail, setFail] = useState(false);
   const [si, setSi] = useState(0);
@@ -478,11 +483,11 @@ export function SheetEditor({ doc, storageOk, onPersist, onRename, onClose, onOp
   return (
     <div className="editor sheetedit">
       <header className="editbar">
-        <button className="btn btn--ghost editbar__back" onClick={() => void back()} aria-label={__('Belgelerime dön')}>
+        <button className="btn btn--ghost editbar__back" onClick={() => void back()} aria-label={inSplit ? __('Bu bölmeyi kapat') : __('Belgelerime dön')}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            <path d={inSplit ? 'M6 6l12 12M18 6L6 18' : 'M15 5l-7 7 7 7'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
           </svg>
-          <span className="hide-sm">{__('Belgelerim')}</span>
+          {!inSplit && <span className="hide-sm">{__('Belgelerim')}</span>}
         </button>
         <span className="hide-xs" style={{ display: 'contents' }}>
           <BrandMark size={22} />
@@ -495,6 +500,7 @@ export function SheetEditor({ doc, storageOk, onPersist, onRename, onClose, onOp
           <i aria-hidden="true" />
           <span className="hide-sm">{statusText[state]}</span>
         </span>
+        {onSplit && <SplitButton onClick={onSplit} />}
         <div className="savemenu" ref={menuRef}>
           <button className="btn btn--primary savemenu__main" onClick={() => void exportAs('xlsx')} disabled={busy || !wb} title={__('Excel dosyası olarak indir')}>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">

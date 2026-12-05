@@ -5,6 +5,7 @@
 // NativeFileHandle aynısını yerel "TuraDosya" eklentisiyle yapar. Böylece uygulamanın geri kalanı
 // (otomatik kaydetme, çakışma uyarısı, kitaplık) iki ortamda da aynı kodla çalışır.
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { __ } from '../i18n';
 
 export interface NativeFileInfo {
   uri: string;
@@ -23,7 +24,7 @@ interface TuraDosyaPlugin {
   saveAs(o: { name: string; mime: string; data: string }): Promise<NativeFileInfo>;
   /** Android: dosyanın sonuna ekler (büyük dosyalar parça parça yazılsın diye) */
   append(o: { uri: string; data: string }): Promise<NativeFileInfo>;
-  share(o: { name: string; mime: string; data: string }): Promise<void>;
+  share(o: { name: string; mime: string; data: string } | { name?: string; text: string }): Promise<void>;
   /** Android: cihazın konuşma tanıma ekranı var mı / aç ve tanınan metni döndür */
   dictationAvailable(): Promise<{ available: boolean }>;
   dictate(o: { lang: string; prompt?: string }): Promise<{ text: string }>;
@@ -33,6 +34,28 @@ interface TuraDosyaPlugin {
 export const TuraDosya = registerPlugin<TuraDosyaPlugin>('TuraDosya');
 
 export const isNative = () => Capacitor.isNativePlatform();
+
+/** Android: ders kaydı sürerken ön plan hizmeti (ekran kapanınca da kayıt kesilmesin) */
+const TuraKayit = registerPlugin<{
+  baslat(o: { baslik: string; metin: string; kanal: string }): Promise<void>;
+  durdur(): Promise<void>;
+}>('TuraKayit');
+
+/** Kayıt başlayınca/bitince çağrılır; web'de ve iOS'ta bir şey yapmaz */
+export async function backgroundRecording(on: boolean, docName?: string): Promise<void> {
+  if (Capacitor.getPlatform() !== 'android') return;
+  try {
+    if (on)
+      await TuraKayit.baslat({
+        baslik: __('Ders kaydı sürüyor'),
+        metin: docName ? __('{0} · Ekran kapansa da kayıt devam eder.', [docName]) : __('Ekran kapansa da kayıt devam eder.'),
+        kanal: __('Ders kaydı'),
+      });
+    else await TuraKayit.durdur();
+  } catch {
+    /* eski uygulama sürümü: eklenti yok, kayıt yine de sürer */
+  }
+}
 
 const fromBase64 = (b64: string) => {
   // Yeni tarayıcılarda yerleşik (çok daha hızlı) çözücü
@@ -131,6 +154,24 @@ export async function nativeSaveAs(filename: string, blob: Blob): Promise<'saved
 }
 
 /** Mobilde "Paylaş": WhatsApp, e-posta, Drive… */
+/** Bir metni (ör. paylaşım bağlantısını) sistemin paylaşım ekranıyla gönderir. Desteklenmiyorsa false döner. */
+export async function shareText(text: string, title?: string): Promise<boolean> {
+  if (isNative()) {
+    await TuraDosya.share({ name: title, text });
+    return true;
+  }
+  if (typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text });
+    } catch (e) {
+      // Kullanıcı vazgeçti: sorun değil
+      if ((e as DOMException)?.name !== 'AbortError') return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 export async function nativeShare(filename: string, blob: Blob) {
   await TuraDosya.share({ name: filename, mime: blob.type || 'application/pdf', data: await toBase64(blob) });
 }

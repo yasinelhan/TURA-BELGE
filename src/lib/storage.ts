@@ -71,23 +71,6 @@ export async function moveDocToFolder(docId: string, folderId: string | undefine
   if (meta) await set(docId, { ...meta, folderId }, metaStore);
 }
 
-// ------------------------------------------------------------------ Kapak resimleri
-export interface Thumb {
-  blob: Blob;
-  /** Hangi kayda ait olduğu (DocMeta.updatedAt) */
-  at: number;
-}
-export async function getThumb(id: string): Promise<Thumb | undefined> {
-  try {
-    return await get<Thumb>(id, stores().thumbStore);
-  } catch {
-    return undefined;
-  }
-}
-export async function saveThumb(id: string, thumb: Thumb): Promise<void> {
-  await set(id, thumb, stores().thumbStore);
-}
-
 /** Dosya tutamaçları (asıl dosyaya geri yazmak için). Mobil uygulamada yerel tutamaç düz nesne olarak saklanır. */
 export async function saveHandle(id: string, handle: FileSystemFileHandle): Promise<void> {
   const h = handle as unknown as NativeFileHandle;

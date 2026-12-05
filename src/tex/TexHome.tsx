@@ -1,5 +1,6 @@
 // Tura TeX — giriş: şablonlar, şablonlarım, projelerim
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { onSyncChanged } from '../sync/engine';
 import { useEffect, useRef, useState } from 'react';
 import { TopNav } from '../components/TopNav';
 import { texManifest, type TexManifest } from './engine';
@@ -17,36 +18,10 @@ import {
 } from './store';
 import { __, locale } from '../i18n';
 import { isNative } from '../lib/native';
-import { WEB_URL } from '../config';
+import { TexOnWeb } from './TexOnWeb';
 
 const fmt = (t: number) => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(t);
 const RANK = { temel: 0, genis: 1, tam: 2 } as const;
-
-/** Mobil uygulamada: LaTeX motoru uygulamayı büyütmesin diye LaTeX web sitesinde çalışır */
-function TexOnWeb({ onNavigate }: { onNavigate: (hash: string) => void }) {
-  return (
-    <div className="home">
-      <TopNav active="araclar" onNavigate={onNavigate} />
-      <main className="tools-main">
-        <h1 className="tools-title">{__('LaTeX ile oluştur')}</h1>
-        <div className="texweb">
-          <p>{__('LaTeX düzenleyici Tura Belge’nin web sitesinde çalışır; böylece LaTeX motoru (yaklaşık 125 MB) uygulamayı büyütmez.')}</p>
-          <ol>
-            <li>{__('Siteyi aç ve LaTeX ile ödevini, raporunu ya da dilekçeni yaz; hazır Türkçe şablonlar var.')}</li>
-            <li>{__('Derledikten sonra “Tura Belge’de aç” de: PDF sitedeki kitaplığına eklenir.')}</li>
-            <li>{__('İki cihazda aynı eşitleme kodunu kullanıyorsan PDF buraya da gelir; üzerine kalemle not alabilir, imzalayabilirsin.')}</li>
-          </ol>
-          <a className="btn btn--primary" href={`${WEB_URL}#tex`} target="_blank" rel="noopener noreferrer">
-            {__('LaTeX’i web sitesinde aç ↗')}
-          </a>
-          <button className="btn btn--ghost" onClick={() => onNavigate('araclar')}>
-            {__('Tüm araçlar')}
-          </button>
-        </div>
-      </main>
-    </div>
-  );
-}
 
 export function TexHome({ onNavigate }: { onNavigate: (hash: string) => void }) {
   if (isNative()) return <TexOnWeb onNavigate={onNavigate} />;
@@ -71,6 +46,9 @@ function TexHomeWeb({ onNavigate }: { onNavigate: (hash: string) => void }) {
   useEffect(() => {
     void texManifest().then(setManifest);
     void refresh();
+    // Başka cihazdan proje gelince liste yenilensin
+    const off = onSyncChanged(() => void refresh());
+    return () => void off();
   }, []);
 
   const create = async (name: string, engine: TexProject['engine'], files: TexFiles) => {

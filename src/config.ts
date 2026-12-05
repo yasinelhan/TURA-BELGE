@@ -8,7 +8,7 @@
  */
 export const SOURCE_URL = '';
 
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.13.1';
 
 /**
  * "LaTeX ile oluştur" açık mı. LaTeX motoru (~125 MB) yalnızca web sitesinde bulunur; mobil uygulama

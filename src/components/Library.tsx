@@ -1,6 +1,6 @@
 // Tura Belge — Kitaplığım: klasörler ve kapaklı belge ızgarası
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type DragEvent } from 'react';
 import type { DocMeta, Folder } from '../lib/storage';
 import { Notebook } from './Notebook';
 import { SparkIcon } from '../ai/SparkIcon';
@@ -11,6 +11,8 @@ interface LibraryProps {
   onNewNote: (folderId?: string) => void;
   /** Boş bir tablo açar */
   onNewSheet?: (folderId?: string) => void;
+  /** Boş bir el yazısı defteri oluşturur */
+  onNewNotebook?: (folderId?: string) => void;
   docs: DocMeta[];
   folders: Folder[];
   storageOk: boolean | null;
@@ -18,14 +20,20 @@ interface LibraryProps {
   /** "+" kartı: PDF seç (açık klasör varsa oraya eklenir) */
   onAdd: (folderId?: string) => void;
   onDropFiles: (e: DragEvent, folderId?: string) => void;
-  onOpen: (meta: DocMeta) => void;
+  onOpen: (meta: DocMeta, page?: number) => void;
   onDelete: (meta: DocMeta) => void;
   onMove: (docId: string, folderId: string | undefined) => void;
   onCreateFolder: (name: string) => Promise<Folder>;
   onRenameFolder: (folder: Folder, name: string) => void;
   onDeleteFolder: (folder: Folder) => void;
   onAssistant: (folderId?: string) => void;
+  /** Belge için paylaşım bağlantısı oluştur */
+  onShare?: (meta: DocMeta) => void;
+  /** Arkadaşın gönderdiği bağlantıdan belge al */
+  onReceive?: (folderId?: string) => void;
 }
+
+const LibrarySearch = lazy(() => import('../search/LibrarySearch').then((m) => ({ default: m.LibrarySearch })));
 
 const fmtDate = (t: number) => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short' }).format(t);
 const TINTS = ['#0B7A8F', '#142C93', '#C9892F', '#7A3E8F', '#2E7D5B', '#B4475A'];
@@ -58,6 +66,7 @@ function DocCard({
   onDelete,
   onMove,
   onNewFolderFor,
+  onShare,
 }: {
   meta: DocMeta;
   folders: Folder[];
@@ -65,6 +74,7 @@ function DocCard({
   onDelete: () => void;
   onMove: (folderId: string | undefined) => void;
   onNewFolderFor: () => void;
+  onShare?: () => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -91,7 +101,13 @@ function DocCard({
             {meta.linkedFile && (
               <span className="doc__link" title={__('Değişiklikler “{0}” dosyasına kaydedilir', [meta.linkedFile])}>
                 <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-                  <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  <path
+                    d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
                 </svg>
                 {__('dosya ·')}{' '}
               </span>
@@ -107,10 +123,31 @@ function DocCard({
           </button>
           {menu && (
             <div className="popmenu" role="menu">
+              {onShare && (
+                <>
+                  <button role="menuitem" onClick={() => (setMenu(false), onShare())}>
+                    <span className="popmenu__dot" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </span>
+                    {__('Bağlantıyla paylaş…')}
+                  </button>
+                  <hr />
+                </>
+              )}
               <p className="popmenu__label">{__('Klasöre taşı')}</p>
               {folders.map((f) => (
                 <button key={f.id} role="menuitemradio" aria-checked={meta.folderId === f.id} onClick={() => (onMove(f.id), setMenu(false))}>
-                  <span className="popmenu__dot" aria-hidden="true">{meta.folderId === f.id ? '●' : ''}</span>
+                  <span className="popmenu__dot" aria-hidden="true">
+                    {meta.folderId === f.id ? '●' : ''}
+                  </span>
                   {f.name}
                 </button>
               ))}
@@ -121,7 +158,9 @@ function DocCard({
                 </button>
               )}
               <button role="menuitem" onClick={() => (setMenu(false), onNewFolderFor())}>
-                <span className="popmenu__dot" aria-hidden="true">+</span>
+                <span className="popmenu__dot" aria-hidden="true">
+                  +
+                </span>
                 {__('Yeni klasör…')}
               </button>
               <hr />
@@ -194,9 +233,7 @@ function AssistantCard({ folder, count, onOpen }: { folder: Folder | null; count
           <SparkIcon size={30} />
         </span>
         <span className="addpage__title">{__('Asistana sor')}</span>
-        <span className="addpage__hint">
-          {folder ? __('“{0}” klasöründeki {1} belgeye dayanarak', [folder.name, count]) : __('Kitaplığındaki {0} belgeye dayanarak', [count])}
-        </span>
+        <span className="addpage__hint">{folder ? __('“{0}” klasöründeki {1} belgeye dayanarak', [folder.name, count]) : __('Kitaplığındaki {0} belgeye dayanarak', [count])}</span>
       </button>
       <div className="libcard__foot" aria-hidden="true">
         <div className="libcard__text">
@@ -208,19 +245,7 @@ function AssistantCard({ folder, count, onOpen }: { folder: Folder | null; count
   );
 }
 
-function FolderCard({
-  folder,
-  docs,
-  index,
-  onOpen,
-  onDropDoc,
-}: {
-  folder: Folder;
-  docs: DocMeta[];
-  index: number;
-  onOpen: () => void;
-  onDropDoc: (docId: string) => void;
-}) {
+function FolderCard({ folder, docs, index, onOpen, onDropDoc }: { folder: Folder; docs: DocMeta[]; index: number; onOpen: () => void; onDropDoc: (docId: string) => void }) {
   const [over, setOver] = useState(false);
   return (
     <li
@@ -249,7 +274,9 @@ function FolderCard({
       <div className="libcard__foot">
         <div className="libcard__text">
           <span className="libcard__name">{folder.name}</span>
-          <span className="libcard__meta">{docs.length} {__('belge')}</span>
+          <span className="libcard__meta">
+            {docs.length} {__('belge')}
+          </span>
         </div>
       </div>
     </li>
@@ -274,9 +301,14 @@ export function Library(props: LibraryProps) {
       /* depolama kapalı olabilir */
     }
   };
-  const [naming, setNaming] = useState<{ forDoc?: string; rename?: Folder } | null>(null);
+  const [naming, setNaming] = useState<{
+    forDoc?: string;
+    rename?: Folder;
+  } | null>(null);
   const [nameText, setNameText] = useState('');
   const [confirmFolderDelete, setConfirmFolderDelete] = useState(false);
+  const [query, setQuery] = useState('');
+  const searching = query.trim().length >= 2;
   const activeFolder = folders.find((f) => f.id === active) ?? null;
 
   useEffect(() => {
@@ -299,9 +331,7 @@ export function Library(props: LibraryProps) {
     setNameText('');
   };
 
-  const addCard = (
-    <AddCard busy={props.busy} onAdd={() => props.onAdd(activeFolder?.id)} onDrop={(e) => props.onDropFiles(e, activeFolder?.id)} />
-  );
+  const addCard = <AddCard busy={props.busy} onAdd={() => props.onAdd(activeFolder?.id)} onDrop={(e) => props.onDropFiles(e, activeFolder?.id)} />;
 
   if (props.storageOk === false) {
     return (
@@ -310,9 +340,7 @@ export function Library(props: LibraryProps) {
           {__('Kitaplığım')}
         </h1>
         <ul className="lib__grid">{addCard}</ul>
-        <p className="muted">
-          {__('Bu görünümde tarayıcı depolaması kapalı; belgeler kitaplıkta saklanamıyor. Açtığın PDF’i düzenledikten sonra “İndir” ile cihazına kaydedebilirsin.')}
-        </p>
+        <p className="muted">{__('Bu görünümde tarayıcı depolaması kapalı; belgeler kitaplıkta saklanamıyor. Açtığın PDF’i düzenledikten sonra “İndir” ile cihazına kaydedebilirsin.')}</p>
       </section>
     );
   }
@@ -347,6 +375,11 @@ export function Library(props: LibraryProps) {
           <button className="libchip libchip--add" onClick={() => (setNaming({}), setNameText(''))}>
             {__('+ Yeni klasör')}
           </button>
+          {props.onNewNotebook && (
+            <button className="libchip libchip--add" onClick={() => props.onNewNotebook!(activeFolder?.id)}>
+              {__('+ Yeni defter')}
+            </button>
+          )}
           <button className="libchip libchip--add" onClick={() => props.onNewNote(activeFolder?.id)}>
             {__('+ Yeni not')}
           </button>
@@ -355,10 +388,47 @@ export function Library(props: LibraryProps) {
               {__('+ Yeni tablo')}
             </button>
           )}
+          {props.onReceive && (
+            <button className="libchip libchip--add" onClick={() => props.onReceive!(activeFolder?.id)}>
+              {__('↓ Bağlantıdan al')}
+            </button>
+          )}
         </div>
       </div>
 
-      {naming && (
+      {docs.length > 0 && (
+        <div className="lib__search" role="search">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" />
+            <path d="M16.5 16.5L21 21" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <input
+            type="search"
+            className="input"
+            value={query}
+            placeholder={__('Kitaplıkta ara…')}
+            title={__('Belge adlarında, sayfalardaki yazıda, taranmış sayfalarda ve el yazısında arar')}
+            aria-label={__('Kitaplıkta ara')}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+          />
+          {query && (
+            <button className="icon-btn icon-btn--mini" aria-label={__('Aramayı temizle')} onClick={() => setQuery('')}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+      )}
+
+      {searching && (
+        <Suspense fallback={<p className="muted">{__('Aranıyor…')}</p>}>
+          <LibrarySearch query={query} docs={docs} onOpen={props.onOpen} />
+        </Suspense>
+      )}
+
+      {!searching && naming && (
         <form
           className="lib__name"
           onSubmit={(e) => {
@@ -368,14 +438,7 @@ export function Library(props: LibraryProps) {
         >
           <label className="field">
             <span className="field__label">{naming.rename ? __('Klasörün yeni adı') : __('Yeni klasörün adı')}</span>
-            <input
-              className="input"
-              autoFocus
-              value={nameText}
-              maxLength={40}
-              placeholder={__('ör. Ders notları, Hikâye kitapları')}
-              onChange={(e) => setNameText(e.target.value)}
-            />
+            <input className="input" autoFocus value={nameText} maxLength={40} placeholder={__('ör. Ders notları, Hikâye kitapları')} onChange={(e) => setNameText(e.target.value)} />
           </label>
           <button className="btn btn--primary" type="submit" disabled={!nameText.trim()}>
             {naming.rename ? __('Kaydet') : __('Oluştur')}
@@ -386,7 +449,7 @@ export function Library(props: LibraryProps) {
         </form>
       )}
 
-      {activeFolder && (
+      {!searching && activeFolder && (
         <div className="lib__folderbar">
           <button className="btn btn--ghost btn--sm" onClick={() => setActive('all')}>
             {__('← Tümü')}
@@ -408,33 +471,33 @@ export function Library(props: LibraryProps) {
         </div>
       )}
 
-      <ul className="lib__grid">
-        {addCard}
-        {(activeFolder ? shown.length > 0 : docs.length > 0) && (
-          <AssistantCard folder={activeFolder} count={activeFolder ? shown.length : docs.length} onOpen={() => props.onAssistant(activeFolder?.id)} />
-        )}
-        {!activeFolder &&
-          folders.map((f, i) => (
-            <FolderCard key={f.id} folder={f} index={i} docs={inFolder(f.id)} onOpen={() => setActive(f.id)} onDropDoc={(id) => props.onMove(id, f.id)} />
+      {!searching && (
+        <ul className="lib__grid">
+          {addCard}
+          {(activeFolder ? shown.length > 0 : docs.length > 0) && (
+            <AssistantCard folder={activeFolder} count={activeFolder ? shown.length : docs.length} onOpen={() => props.onAssistant(activeFolder?.id)} />
+          )}
+          {!activeFolder && folders.map((f, i) => <FolderCard key={f.id} folder={f} index={i} docs={inFolder(f.id)} onOpen={() => setActive(f.id)} onDropDoc={(id) => props.onMove(id, f.id)} />)}
+          {shown.map((d) => (
+            <DocCard
+              key={d.id}
+              meta={d}
+              folders={folders}
+              onOpen={() => props.onOpen(d)}
+              onDelete={() => props.onDelete(d)}
+              onMove={(fid) => props.onMove(d.id, fid)}
+              onNewFolderFor={() => (setNaming({ forDoc: d.id }), setNameText(''))}
+              onShare={props.onShare ? () => props.onShare!(d) : undefined}
+            />
           ))}
-        {shown.map((d) => (
-          <DocCard
-            key={d.id}
-            meta={d}
-            folders={folders}
-            onOpen={() => props.onOpen(d)}
-            onDelete={() => props.onDelete(d)}
-            onMove={(fid) => props.onMove(d.id, fid)}
-            onNewFolderFor={() => (setNaming({ forDoc: d.id }), setNameText(''))}
-          />
-        ))}
-      </ul>
+        </ul>
+      )}
       {docs.length === 0 && (
         <p className="muted">
           {__('Henüz belge yok. “+” ile bir PDF ekle ya da sürükleyip bırak; açtığın PDF’ler burada kapaklarıyla görünür ve klasörlere ayırabilirsin. Dosyaların cihazından çıkmaz.')}
         </p>
       )}
-      {activeFolder && shown.length === 0 && (
+      {!searching && activeFolder && shown.length === 0 && (
         <p className="muted">{__('Bu klasör boş. “+” ile PDF ekleyebilir ya da bir belgenin ⋯ menüsünden “Klasöre taşı” ile buraya alabilirsin.')}</p>
       )}
     </section>
