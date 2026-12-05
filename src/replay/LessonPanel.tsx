@@ -46,6 +46,10 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
   const [play, setPlay] = useState<{ lesson: Lesson; url: string; count: number } | null>(null);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
+  /** Kayıt ilerledikçe ya da ileri/geri alınınca sayfa yazılan yere kayar */
+  const [follow, setFollow] = useState(() => localStorage.getItem('tura-belge:kayit-takip') !== '0');
+  const followRef = useRef(follow);
+  followRef.current = follow;
   const [speed, setSpeed] = useState(1);
   const [writing, setWriting] = useState(true);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -172,17 +176,24 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
       a.preload = 'auto';
       a.playbackRate = speed;
       audio.current = a;
-      const v = new ReplayView(registry, host, l.meta.id, (ms) => {
-        a.currentTime = ms / 1000;
-        setNow(ms);
-        if (a.paused) void a.play().catch(() => undefined);
-      });
+      const v = new ReplayView(
+        registry,
+        host,
+        l.meta.id,
+        (ms) => {
+          a.currentTime = ms / 1000;
+          setNow(ms);
+          if (a.paused) void a.play().catch(() => undefined);
+        },
+        docId,
+      );
       view.current = v;
       a.addEventListener('play', () => setPlaying(true));
       a.addEventListener('pause', () => setPlaying(false));
       a.addEventListener('ended', () => setPlaying(false));
       setNow(0);
       v.set(0, writing);
+      if (followRef.current) v.follow(0, true);
       setPlay({ lesson: l, url, count: v.count });
       onOpenChange(false);
       if (!v.count) onToast(__('Bu kayıt sırasında kalemle yazı yazılmamış; yalnızca ses dinlenir.'));
@@ -207,6 +218,8 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
           last = ms;
           setNow(ms);
           view.current?.set(ms, writing);
+          // Yazının yapıldığı yer ekranda değilse sayfa oraya kayar
+          if (followRef.current && !a.paused) view.current?.follow(ms);
         }
       }
       raf = requestAnimationFrame(loop);
@@ -221,6 +234,8 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
     a.currentTime = Math.max(0, ms) / 1000;
     setNow(ms);
     view.current?.set(ms, writing);
+    // Kayıt ileri/geri alınınca o anda yazılan yere gidilir
+    if (followRef.current) view.current?.follow(Math.max(0, ms), true);
   };
 
   const del = async (l: Lesson) => {
@@ -344,6 +359,22 @@ export function LessonPanel({ registry, docId, host, open, onOpenChange, onChang
               }}
             />
             {__('Yazılışı göster')}
+          </label>
+          <label className="player__toggle" title={__('Kayıt ilerledikçe ya da ileri/geri alınınca sayfa o anda yazılan yere kayar')}>
+            <input
+              type="checkbox"
+              checked={follow}
+              onChange={(e) => {
+                setFollow(e.target.checked);
+                try {
+                  localStorage.setItem('tura-belge:kayit-takip', e.target.checked ? '1' : '0');
+                } catch {
+                  /* depolama kapalı olabilir */
+                }
+                if (e.target.checked) view.current?.follow(now, true);
+              }}
+            />
+            {__('Yazıyı takip et')}
           </label>
           <button type="button" className="player__btn" onClick={stopPlay} aria-label={__('Dinlemeyi kapat')} title={__('Dinlemeyi kapat')}>
             ×

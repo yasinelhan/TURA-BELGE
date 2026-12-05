@@ -1,7 +1,8 @@
 // Tura Belge — PDF araçları listesi
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { N_ } from '../i18n';
-import { TEX_ENABLED } from '../config';
+import { TEX_ENABLED, WEB_URL } from '../config';
+import { isNative } from '../lib/native';
 
 export interface ToolInfo {
   id: string;
@@ -14,7 +15,12 @@ export interface ToolInfo {
   route?: string;
   /** Henüz kullanıma açık değil: "Yakında" olarak gösterilir */
   soon?: boolean;
+  /** Uygulamanın dışında (web sitesinde) açılır */
+  href?: string;
 }
+
+/** Mobil uygulamada LaTeX web sitesinde açılır (motor ~125 MB; uygulama büyümesin) */
+const texOnWeb = isNative();
 
 export const TOOLS: ToolInfo[] = [
   {
@@ -27,11 +33,14 @@ export const TOOLS: ToolInfo[] = [
   {
     id: 'latex',
     title: N_('LaTeX ile oluştur'),
-    desc: N_('Ödev, rapor, özgeçmiş, dilekçe… Hazır Türkçe şablonlarla yaz, canlı önizlemeyle PDF al.'),
+    desc: texOnWeb
+      ? N_('Ödev, rapor, özgeçmiş, dilekçe… Web sitesinde açılır; derlediğin PDF eşitlemeyle buraya gelir.')
+      : N_('Ödev, rapor, özgeçmiş, dilekçe… Hazır Türkçe şablonlarla yaz, canlı önizlemeyle PDF al.'),
     icon: 'M4 6h7M7.5 6v12M13 6l6 12M19 6l-6 12',
     group: 'olustur',
     route: 'tex',
     soon: !TEX_ENABLED,
+    href: texOnWeb ? `${WEB_URL}#tex` : undefined,
   },
   {
     id: 'sayfalar',

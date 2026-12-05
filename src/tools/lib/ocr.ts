@@ -27,28 +27,51 @@ let pool: { lang: OcrLang; slots: Slot[] } | null = null;
  */
 const THRESHOLD = '2';
 
+/** Dosya sunuluyor mu? HEAD desteklenmiyorsa GET ile yalnızca başlıklara bakılır (gövde okunmaz) */
+async function probe(url: string): Promise<'ok' | 'missing' | 'offline'> {
+  const good = (r: Response) => r.ok && !(r.headers.get('content-type') ?? '').includes('text/html');
+  try {
+    const head = await fetch(url, { method: 'HEAD' });
+    if (good(head)) return 'ok';
+  } catch {
+    /* aşağıda GET ile denenir */
+  }
+  try {
+    const res = await fetch(url);
+    void res.body?.cancel().catch(() => undefined);
+    return good(res) ? 'ok' : 'missing';
+  } catch {
+    return 'offline';
+  }
+}
+
 /**
+ * Dil verisinin nereden okunacağı; dönen değer: veri .gz mi.
  * Dil verileri normalde Tesseract'ın kendisi tarafından .gz olarak indirilir. .gz sunamayan
  * ortamlarda (Claude yapıtı) aynı veri base64 olarak .json içinde gelir; bu durumda veri,
  * Tesseract'ın kendi önbelleğine (idb-keyval varsayılan deposu, "./<dil>.traineddata")
  * önceden yazılır ve Tesseract onu oradan okur.
+ * Android paketleyicisi (aapt) .gz uzantılı dosyaları paketlerken açar ve uzantıyı siler:
+ * uygulamada veri "tur.traineddata" olarak durur (önceki sürümlerde yazı tanıma bu yüzden Android'de çalışmıyordu).
  */
-async function prepareLangs(base: string, codes: string[]) {
-  const probe = await fetch(`${base}lang/${codes[0]}.traineddata.gz`, { method: 'HEAD' }).catch(() => null);
+async function prepareLangs(base: string, codes: string[]): Promise<boolean> {
+  const first = codes[0];
+  const gz = await probe(`${base}lang/${first}.traineddata.gz`);
   // Ağ yoksa (çevrimdışı) Tesseract kendi önbelleğinden okur
-  if (!probe) return;
-  if (probe.ok && !(probe.headers.get('content-type') ?? '').includes('text/html')) return;
+  if (gz === 'ok' || gz === 'offline') return true;
+  if ((await probe(`${base}lang/${first}.traineddata`)) === 'ok') return false;
   const { get, set } = await import('idb-keyval');
   for (const code of codes) {
     const key = `./${code}.traineddata`;
     if (await get(key).catch(() => undefined)) continue;
-    const js = await fetch(`${base}lang/${code}.traineddata.json`);
-    if (!js.ok) throw new Error(__('Yazı tanıma dil verisi indirilemedi.'));
+    const js = await fetch(`${base}lang/${code}.traineddata.json`).catch(() => null);
+    if (!js?.ok) throw new Error(__('Yazı tanıma dil verisi indirilemedi.'));
     const bin = atob((await js.json()).gz as string);
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     await set(key, out);
   }
+  return true;
 }
 
 function newSlot(lang: OcrLang): Slot {
@@ -57,12 +80,12 @@ function newSlot(lang: OcrLang): Slot {
   slot.worker = (async () => {
     const { createWorker, OEM, PSM } = await import('tesseract.js');
     slot.listen?.({ phase: 'yukleniyor', progress: 0 });
-    await prepareLangs(base, lang.split('+'));
+    const gzip = await prepareLangs(base, lang.split('+'));
     const w = await createWorker(lang.split('+'), OEM.LSTM_ONLY, {
       workerPath: base + 'worker.min.js',
       corePath: base + 'core',
       langPath: base + 'lang',
-      gzip: true,
+      gzip,
       workerBlobURL: false,
       logger: (m) =>
         slot.listen?.({

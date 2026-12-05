@@ -78,7 +78,7 @@ export default defineConfig(({ mode }) => ({
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         runtimeCaching: [
           {
-            urlPattern: /\/tex\/busytex\/.*\.(?:wasm|js)$/,
+            urlPattern: /\/tex\/busytex\/.*\.(?:wasm|js|data)$/,
             handler: 'CacheFirst',
             options: { cacheName: 'tura-tex-motor', expiration: { maxEntries: 20 } },
           },

@@ -1200,4 +1200,13 @@ export const EN: Record<string, string> = {
   "Kod doğrulanamadı.": "The code couldn’t be verified.",
   "Eşitleme sunucusu ayarlanmamış.": "The sync server isn’t set up.",
   "Bağlanılamadı ({0})": "Couldn’t connect ({0})",
+  "Kayıt ilerledikçe ya da ileri/geri alınınca sayfa o anda yazılan yere kayar": "As the recording plays or when you skip back/forward, the page scrolls to where you were writing at that moment",
+  "Yazıyı takip et": "Follow the writing",
+  "LaTeX düzenleyici Tura Belge’nin web sitesinde çalışır; böylece LaTeX motoru (yaklaşık 125 MB) uygulamayı büyütmez.": "The LaTeX editor runs on the Tura Belge website, so the LaTeX engine (about 125 MB) doesn’t make the app bigger.",
+  "Siteyi aç ve LaTeX ile ödevini, raporunu ya da dilekçeni yaz; hazır Türkçe şablonlar var.": "Open the website and write your assignment, report or petition in LaTeX; Turkish templates are ready.",
+  "Derledikten sonra “Tura Belge’de aç” de: PDF sitedeki kitaplığına eklenir.": "After compiling, choose “Open in Tura Belge”: the PDF is added to your library on the website.",
+  "İki cihazda aynı eşitleme kodunu kullanıyorsan PDF buraya da gelir; üzerine kalemle not alabilir, imzalayabilirsin.": "If both devices use the same sync code, the PDF arrives here too; you can annotate it with the pen and sign it.",
+  "LaTeX’i web sitesinde aç ↗": "Open LaTeX on the website ↗",
+  "Web sitesi ↗": "Website ↗",
+  "Ödev, rapor, özgeçmiş, dilekçe… Web sitesinde açılır; derlediğin PDF eşitlemeyle buraya gelir.": "Assignments, reports, CVs, petitions… Opens on the website; the PDF you compile comes here via sync.",
 };

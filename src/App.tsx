@@ -28,6 +28,7 @@ import type { ViewerDoc } from './lib/viewerConfig';
 import { ToolHost, type PdfInput, type ToolHostApi } from './tools/host';
 import { __, useLang } from './i18n';
 import { TEX_ENABLED } from './config';
+import { isNative } from './lib/native';
 import { isZipBytes, officeType } from './office/detect';
 import { importOffice, knownCopy, OfficeError, officeKey, rememberCopy, type Imported } from './office/importOffice';
 import { getConf, onSyncChanged, setOpenDoc, startAutoSync, syncNow } from './sync/engine';
@@ -65,8 +66,8 @@ function parseHash(): Route {
   const h = decodeURIComponent(location.hash.replace(/^#/, ''));
   if (h === 'araclar') return { view: 'tools', tool: null };
   if (h.startsWith('arac-')) return { view: 'tools', tool: h.slice(5) };
-  // LaTeX şimdilik kapalı ("Yakında"): eski bağlantılar araçlar sayfasına gider
-  if (h === 'tex' || h.startsWith('tex-')) return TEX_ENABLED ? { view: 'tex', project: h === 'tex' ? null : h.slice(4) } : { view: 'tools', tool: null };
+  // LaTeX web sitesinde çalışır; mobil uygulamada LaTeX sayfası siteye yönlendirir
+  if (h === 'tex' || h.startsWith('tex-')) return TEX_ENABLED ? { view: 'tex', project: h === 'tex' || isNative() ? null : h.slice(4) } : { view: 'tools', tool: null };
   if (h === 'asistan') return { view: 'ai', folder: null };
   if (h.startsWith('asistan-')) return { view: 'ai', folder: h.slice(8) };
   return { view: 'home' };

@@ -1,0 +1,67 @@
+# Tura Belge — web sürümünü GitHub Pages'te yayınlar: https://<kullanıcı>.github.io/<depo>/
+# Bir kez: depo → Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Web sitesi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'sunucu/**'
+      - '**.md'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Bağımlılıklar
+        run: npm ci
+
+      # LaTeX motoru (~125 MB) yalnızca web sitesinde bulunur; bir kez indirilip önbellekte tutulur
+      - name: LaTeX motoru (önbellek)
+        id: tex
+        uses: actions/cache@v4
+        with:
+          path: public/tex/busytex
+          key: busytex-1.4.1-temel
+
+      - name: LaTeX motorunu indir
+        if: steps.tex.outputs.cache-hit != 'true'
+        run: npm run tex:indir
+
+      - name: Derle
+        env:
+          # Cihazlar arası eşitleme sunucusunun adresi (depo ayarları → Secrets and variables → Actions → Variables)
+          VITE_TURA_ESITLEME: ${{ vars.TURA_ESITLEME_URL }}
+        run: npm run build
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  yayinla:
+    needs: derle
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.yayin.outputs.page_url }}
+    steps:
+      - id: yayin
+        uses: actions/deploy-pages@v4

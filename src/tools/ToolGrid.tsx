@@ -22,6 +22,20 @@ export function ToolGrid({ tools = TOOLS, onPick }: { tools?: ToolInfo[]; onPick
               </span>
             </div>
           </li>
+        ) : t.href ? (
+          <li key={t.id}>
+            <a className="toolcard" href={t.href} target="_blank" rel="noopener noreferrer">
+              <span className="toolcard__icon">
+                <ToolIcon path={t.icon} />
+              </span>
+              <span className="toolcard__text">
+                <b>
+                  {__(t.title)} <i className="toolcard__soon toolcard__web">{__('Web sitesi ↗')}</i>
+                </b>
+                <span>{__(t.desc)}</span>
+              </span>
+            </a>
+          </li>
         ) : (
         <li key={t.id}>
           <a

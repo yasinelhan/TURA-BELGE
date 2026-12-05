@@ -4,7 +4,7 @@
 // Ses, PDF'in "ekler" bölümüne gömülür (EmbeddedFiles); böylece belgeyle birlikte taşınır, başka PDF
 // programlarında da ek olarak görünür ve indirilebilir. Hangi ekin Tura ders kaydı olduğu, ekin
 // açıklamasındaki küçük JSON'dan anlaşılır.
-import type { PluginRegistry, AnnotationPlugin } from '@embedpdf/react-pdf-viewer';
+import type { PluginRegistry, AnnotationPlugin, ScrollPlugin } from '@embedpdf/react-pdf-viewer';
 import type { PdfAttachmentObject, PdfDocumentObject } from '@embedpdf/models';
 import { ViewerBridge, type PenCustom } from '../pen/viewerBridge';
 
@@ -105,11 +105,23 @@ export class ReplayView {
   private host: HTMLElement;
   private onSeek: (ms: number) => void;
   private onDown = (e: PointerEvent) => this.tap(e);
+  /** Kullanıcı kendisi kaydırdıysa bir süre kendiliğinden kaydırılmaz */
+  private userAt = 0;
+  private onUser = () => (this.userAt = Date.now());
+  private scroll: ReturnType<NonNullable<ReturnType<ScrollPlugin['provides']>>['forDocument']> | null = null;
+  private followed: Stamped | null = null;
 
-  constructor(registry: PluginRegistry, host: HTMLElement, recId: string, onSeek: (ms: number) => void) {
+  constructor(registry: PluginRegistry, host: HTMLElement, recId: string, onSeek: (ms: number) => void, docId?: string) {
     this.bridge = new ViewerBridge(registry, host);
     this.host = host;
     this.onSeek = onSeek;
+    try {
+      const sc = registry.getPlugin<ScrollPlugin>('scroll')?.provides();
+      this.scroll = sc && docId ? sc.forDocument(docId) : null;
+    } catch {
+      this.scroll = null;
+    }
+    for (const ev of ['wheel', 'touchmove', 'keydown'] as const) host.addEventListener(ev, this.onUser, { capture: true, passive: true });
     const ann = registry.getPlugin<AnnotationPlugin>('annotation')?.provides();
     const all = (ann as unknown as { getAnnotations?: () => { object: Record<string, unknown> }[] })?.getAnnotations?.() ?? [];
     for (const t of all) {
@@ -176,6 +188,41 @@ export class ReplayView {
     }
   }
 
+  /**
+   * Kaydın o anında yazılan (ya da en son yazılmış) yerin sayfada görünmesini sağlar.
+   * force: kullanıcı kaydı ileri/geri aldıysa (son kaydırmasına bakılmadan, hemen gidilir).
+   */
+  follow(nowMs: number, force = false) {
+    if (!this.scroll || !this.strokes.length) return;
+    let s: Stamped | null = null;
+    for (const x of this.strokes) {
+      if (x.t0 <= nowMs) s = x;
+      else break;
+    }
+    s ??= this.strokes[0];
+    if (!force && (s === this.followed || Date.now() - this.userAt < 5000)) return;
+    this.followed = s;
+    if (force) this.userAt = 0;
+    if (this.visible(s)) return;
+    const [bx, by, bw, bh] = s.b;
+    this.scroll.scrollToPage({ pageNumber: s.page + 1, pageCoordinates: { x: bx + bw / 2, y: by + bh / 2 }, alignX: 50, alignY: 40, behavior: force ? 'instant' : 'smooth' });
+  }
+
+  /** İz şu an ekranda (kenarlardan biraz içeride) görünüyor mu */
+  private visible(s: Stamped): boolean {
+    try {
+      const m = this.scroll!.getMetrics().pageVisibilityMetrics.find((v) => v.pageNumber === s.page + 1);
+      if (!m) return false;
+      const { pageX, pageY, visibleWidth, visibleHeight } = m.original;
+      const [bx, by, bw, bh] = s.b;
+      const padX = Math.min(24, visibleWidth * 0.08);
+      const padY = Math.min(36, visibleHeight * 0.1);
+      return bx >= pageX + padX - bw * 0.5 && bx + bw <= pageX + visibleWidth - padX + bw * 0.5 && by >= pageY + padY && by + bh <= pageY + visibleHeight - padY;
+    } catch {
+      return true;
+    }
+  }
+
   private tap(e: PointerEvent) {
     const hit = this.bridge.pageAt(e.clientX, e.clientY);
     if (!hit) return;
@@ -203,6 +250,7 @@ export class ReplayView {
   destroy() {
     window.clearInterval(this.timer);
     this.host.removeEventListener('pointerdown', this.onDown, true);
+    for (const ev of ['wheel', 'touchmove', 'keydown'] as const) this.host.removeEventListener(ev, this.onUser, { capture: true });
     for (const p of this.bridge.pages()) p.el.querySelector(':scope > svg.tura-replay')?.remove();
   }
 }
