@@ -1,0 +1,33 @@
+# TURA Anahtar Bulut — Cloudflare'e yükleme
+# Depoda gerekli gizli değişkenler (Settings › Secrets and variables › Actions):
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   (eşitleme sunucusundakiyle aynı)
+#   TURA_YONETICI_PAROLASI                         panel parolası
+#   TURA_KASA_ANAHTARI                             node kurulum/anahtar-uret.mjs çıktısı (bir kez üretin, değiştirmeyin)
+name: TURA Anahtar bulut
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tura-anahtar-bulut/**", ".github/workflows/tura-anahtar-bulut.yml"]
+jobs:
+  yukle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: tura-anahtar-bulut
+      - name: Cloudflare'e yükle
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: tura-anahtar-bulut
+          packageManager: npm
+          secrets: |
+            YONETICI_PAROLASI
+            KASA_ANAHTARI
+        env:
+          YONETICI_PAROLASI: ${{ secrets.TURA_YONETICI_PAROLASI }}
+          KASA_ANAHTARI: ${{ secrets.TURA_KASA_ANAHTARI }}
