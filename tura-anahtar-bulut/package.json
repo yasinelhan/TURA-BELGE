@@ -1,0 +1,16 @@
+{
+  "name": "tura-anahtar-bulut",
+  "version": "0.3.0",
+  "description": "TURA Anahtar Bulut: yapay zekâ anahtar kasası ve akıllı yönlendirici (Cloudflare Workers)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "yukle": "wrangler deploy",
+    "anahtar": "node kurulum/anahtar-uret.mjs"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "wrangler": "^4.175.0"
+  },
+  "private": true,
+  "type": "module"
+}

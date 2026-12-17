@@ -1,0 +1,21 @@
+{
+  // TURA Anahtar Bulut — Cloudflare Workers yapılandırması
+  "name": "tura-anahtar",
+  "main": "src/index.js",
+  "compatibility_date": "2025-10-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./panel",
+    "binding": "ASSETS",
+    "run_worker_first": ["/v1/*", "/yonetim/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "KASA", "class_name": "Kasa" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Kasa"] }],
+  // Her gün 06:00 (Türkiye): yeni model ve kaldırılan model kontrolü
+  "triggers": { "crons": ["0 3 * * *"] }
+  // Gizli değişkenler (koda yazılmaz):
+  //   YONETICI_PAROLASI  panel parolası
+  //   KASA_ANAHTARI      en az 32 karakter rastgele; anahtarları şifreler ve jetonları imzalar
+}
